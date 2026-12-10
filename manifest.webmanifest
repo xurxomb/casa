@@ -1,0 +1,16 @@
+{
+  "name": "Casa · servidor de casa",
+  "short_name": "Casa",
+  "description": "Estado del Mac servidor: Plex, Threadfin, IPTV, DNS, disco y grabaciones.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#08090a",
+  "theme_color": "#08090a",
+  "lang": "es",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }
+  ]
+}

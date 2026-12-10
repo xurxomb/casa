@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""Casa · agente del Mac.
+
+Escucha las órdenes del panel (https://xurxomb.github.io/casa/) en un tema de ntfy,
+las comprueba y responde en otro tema. Todo va cifrado y firmado con una clave que
+solo tienen el Mac y tu móvil: ntfy solo ve texto ilegible.
+
+  · Configuración: ~/DVR/casa/casa.json (0600) — la crea instala.sh
+  · Órdenes permitidas: estado, reinicia_threadfin, reinicia_plex, revisa_grabaciones, prueba_iptv
+  · Nada más se puede ejecutar: no hay órdenes libres.
+
+Cifrado (igual que en app.js):
+  kEnc = HMAC(K, "casa-enc"), kMac = HMAC(K, "casa-mac")
+  texto = deflate(JSON); flujo = HMAC(kEnc, nonce ‖ contador) por bloques; c = texto XOR flujo
+  firma = HMAC(kMac, "v1" ‖ nonce ‖ c)   (cifrar y luego firmar)
+"""
+import base64, hashlib, hmac, json, os, re, secrets, socket, struct, subprocess, sys, threading, time, urllib.parse, urllib.request, zlib
+from datetime import datetime
+
+HOME = os.path.expanduser('~')
+CONF = os.environ.get('CASA_CONF') or os.path.join(HOME, 'DVR/casa/casa.json')
+LOG = os.path.join(HOME, 'DVR/casa/agente.log')
+NTFY = 'https://ntfy.sh'
+VERSION = '1.0'
+UID = os.getuid()
+TF_HOSTS = ('127.0.0.1', '192.168.1.40')   # Threadfin escucha en la IP de la red de casa
+
+
+def threadfin():
+    """URL base de Threadfin que responde (o la de la red de casa si ninguna)"""
+    ip = sh(['ipconfig', 'getifaddr', 'en0']).strip()
+    for h in dict.fromkeys((*TF_HOSTS, ip)):
+        if h and http_code(f'http://{h}:34400/web/', 3) == 200:
+            return f'http://{h}:34400'
+    return 'http://192.168.1.40:34400'
+
+
+def log(msg):
+    line = f'{datetime.now():%Y-%m-%d %H:%M:%S} {msg}'
+    print(line, flush=True)
+    try:
+        with open(LOG, 'a') as f:
+            f.write(line + '\n')
+    except OSError:
+        pass
+
+
+# ---------------- cifrado ----------------
+b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+unb64 = lambda s: base64.urlsafe_b64decode(s + '=' * (-len(s) % 4))
+
+
+class Sobre:
+    def __init__(self, clave_b64):
+        k = unb64(clave_b64)
+        self.kenc = hmac.new(k, b'casa-enc', hashlib.sha256).digest()
+        self.kmac = hmac.new(k, b'casa-mac', hashlib.sha256).digest()
+
+    def _flujo(self, nonce, n):
+        out = bytearray()
+        i = 0
+        while len(out) < n:
+            out += hmac.new(self.kenc, nonce + struct.pack('>I', i), hashlib.sha256).digest()
+            i += 1
+        return bytes(out[:n])
+
+    def cierra(self, obj):
+        z = zlib.compressobj(9, zlib.DEFLATED, -15)
+        pt = z.compress(json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode()) + z.flush()
+        nonce = secrets.token_bytes(16)
+        c = bytes(a ^ b for a, b in zip(pt, self._flujo(nonce, len(pt))))
+        t = hmac.new(self.kmac, b'v1' + nonce + c, hashlib.sha256).digest()
+        return json.dumps({'v': 1, 'n': b64(nonce), 'c': b64(c), 't': b64(t)})
+
+    def abre(self, txt):
+        e = json.loads(txt)
+        if e.get('v') != 1:
+            raise ValueError('versión')
+        nonce, c, t = unb64(e['n']), unb64(e['c']), unb64(e['t'])
+        if not hmac.compare_digest(t, hmac.new(self.kmac, b'v1' + nonce + c, hashlib.sha256).digest()):
+            raise ValueError('firma')
+        pt = bytes(a ^ b for a, b in zip(c, self._flujo(nonce, len(c))))
+        return json.loads(zlib.decompress(pt, -15))
+
+
+# ---------------- utilidades ----------------
+def sh(cmd, timeout=15):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+    except Exception:
+        return ''
+
+
+def http_code(url, timeout=6):
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:
+        return 0
+
+
+def plex_token():
+    p = os.path.join(HOME, 'DVR/revisor/.plex/token')
+    try:
+        return json.load(open(p))
+    except Exception:
+        return None
+
+
+def plex(path, t):
+    r = urllib.request.Request('http://127.0.0.1:32400' + path, headers={
+        'Accept': 'application/json', 'X-Plex-Token': t['token'], 'X-Plex-Client-Identifier': t['cid'], 'X-Plex-Product': 'Casa'})
+    with urllib.request.urlopen(r, timeout=10) as f:
+        return json.load(f)
+
+
+def sintonizador():
+    """¿Plex tiene abierto el sintonizador de Threadfin? y qué canal"""
+    ocupado = any('Plex' in l for l in sh(['lsof', '-nP', '-iTCP:34400', '-sTCP:ESTABLISHED']).splitlines())
+    canal = None
+    if ocupado:
+        for l in reversed(tail(os.path.join(HOME, 'DVR/threadfin.log'), 400)):
+            m = re.search(r'Channel Name:\s+(.*)$', l)
+            if m:
+                canal = re.sub(r'\x1b\[[0-9;]*m', '', m.group(1)).replace('ES: ', '').strip()
+                break
+    return ocupado, canal
+
+
+def tail(path, n):
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 200 * n))
+            return f.read().decode(errors='ignore').splitlines()[-n:]
+    except OSError:
+        return []
+
+
+# ---------------- estado ----------------
+def estado():
+    s = {'v': VERSION, 'ts': int(time.time())}
+    s['mac'] = {'nombre': sh(['scutil', '--get', 'ComputerName']).strip(), 'ip': sh(['ipconfig', 'getifaddr', 'en0']).strip()}
+    try:
+        bt = int(re.search(r'sec = (\d+)', sh(['sysctl', '-n', 'kern.boottime'])).group(1))
+        s['mac']['arranque'] = bt
+    except Exception:
+        pass
+    s['mac']['carga'] = round(os.getloadavg()[0], 2)
+    s['mac']['nucleos'] = os.cpu_count()
+    # energía
+    b = sh(['pmset', '-g', 'batt'])
+    m = re.search(r'(\d+)%', b)
+    s['energia'] = {'bateria': int(m.group(1)) if m else None, 'cargador': 'AC Power' in b,
+                    'despierto': re.search(r'SleepDisabled\s+1', sh(['pmset', '-g'])) is not None}
+    # disco
+    try:
+        st = os.statvfs('/')
+        s['disco'] = {'libre': st.f_bavail * st.f_frsize, 'total': st.f_blocks * st.f_frsize}
+        du = sh(['du', '-sk', os.path.join(HOME, 'Grabaciones')], timeout=20).split()
+        s['disco']['grabaciones'] = int(du[0]) * 1024 if du else 0
+    except Exception:
+        pass
+    # servicios
+    t0 = time.time(); c = http_code('http://127.0.0.1:32400/identity'); tp = time.time() - t0
+    s['plex'] = {'ok': c == 200, 'codigo': c, 'ms': round(tp * 1000)}
+    c = http_code(threadfin() + '/web/')
+    ocupado, canal = sintonizador()
+    s['threadfin'] = {'ok': c == 200, 'codigo': c, 'ocupado': ocupado, 'canal': canal}
+    t0 = time.time(); r = sh(['dig', '@127.0.0.1', 'apple.com', '+short', '+time=2', '+tries=1'], timeout=5).strip()
+    s['dns'] = {'ok': bool(r), 'ms': round((time.time() - t0) * 1000)}
+    # IPTV: cortes del proveedor hoy (EC 1204 = ffmpeg se cortó)
+    hoy = datetime.now().strftime('%Y/%m/%d')
+    cortes = [l for l in tail(os.path.join(HOME, 'DVR/threadfin.log'), 4000) if hoy in l and 'EC: 1204' in l]
+    s['iptv'] = {'cortes_hoy': len(cortes),
+                 'ultimo_corte': (re.search(r'(\d\d:\d\d):\d\d', cortes[-1]).group(1) if cortes else None)}
+    # guía
+    ult = [l for l in tail(os.path.join(HOME, 'DVR/actualizacion.log'), 50) if 'OK: EPG' in l]
+    s['guia'] = {'ultima': ult[-1][:16] if ult else None,
+                 'programas': (re.search(r'(\d+) programas', ult[-1]).group(1) if ult else None)}
+    # vigilancia: los problemas que ve ahora mismo
+    try:
+        st = open(os.path.join(HOME, 'DVR/vigilancia.state')).read().strip()
+        s['vigilancia'] = [x for x in st.splitlines() if x]
+    except OSError:
+        s['vigilancia'] = []
+    # grabaciones (con la clave del revisor, si está vinculado)
+    s['grab'] = grabaciones()
+    return s
+
+
+def grabaciones():
+    g = {'vinculado': False, 'proximas': [], 'ultimas': []}
+    rev = {}
+    try:
+        rev = json.load(open(os.path.join(HOME, 'DVR/revisor/revisadas.json')))
+    except Exception:
+        pass
+    t = plex_token()
+    if not t:
+        for k, v in sorted(rev.items(), key=lambda kv: kv[1].get('cuando', ''), reverse=True)[:5]:
+            g['ultimas'].append({'t': v.get('titulo', '')[:70], 'ok': not v['resultado'].get('fallos'), 'fallo': '; '.join(v['resultado'].get('fallos') or [])[:140]})
+        return g
+    g['vinculado'] = True
+    try:
+        subs = plex('/media/subscriptions?includeGrabs=1', t)['MediaContainer'].get('MediaSubscription', [])
+        for sub in subs:
+            for op in sub.get('MediaGrabOperation', []):
+                md = op.get('Metadata', {}); me = (md.get('Media') or [{}])[0]
+                g['proximas'].append({'t': (md.get('grandparentTitle') or md.get('title') or '')[:70], 'ini': me.get('beginsAt'), 'fin': me.get('endsAt'),
+                                      'ch': me.get('channelVcn') or me.get('channelIdentifier'), 'st': op.get('status')})
+        g['proximas'].sort(key=lambda x: x['ini'] or 0)
+        g['proximas'] = g['proximas'][:5]
+        for d in plex('/library/sections', t)['MediaContainer'].get('Directory', []):
+            if d.get('type') != 'show':
+                continue
+            for it in plex(f"/library/sections/{d['key']}/all?type=4&sort=addedAt:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=5", t)['MediaContainer'].get('Metadata', []):
+                md = (it.get('Media') or [{}])[0]
+                m = re.match(r'^(✅|⚠️) Grabación (?:revisada|con fallos): ?(.*)$', it.get('summary') or '', re.M)
+                g['ultimas'].append({'t': (it.get('grandparentTitle') or '')[:70], 'ini': int(md.get('mediaGrabBeginsAt') or it.get('addedAt') or 0),
+                                     'dur': round((it.get('duration') or 0) / 1000), 'ok': (m.group(1) == '✅') if m else None,
+                                     'fallo': (m.group(2)[:140] if m and m.group(1) != '✅' else ''), 'visto': bool(it.get('viewCount'))})
+        g['ultimas'] = sorted(g['ultimas'], key=lambda x: x['ini'], reverse=True)[:5]
+    except Exception as e:
+        g['error'] = str(e)[:80]
+    return g
+
+
+# ---------------- acciones ----------------
+def espera(pred, segundos):
+    for _ in range(segundos * 2):
+        if pred():
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def reinicia_threadfin(args):
+    sh(['launchctl', 'kickstart', '-k', f'gui/{UID}/com.threadfin'])
+    ok = espera(lambda: http_code(threadfin() + '/web/', 2) == 200, 25)
+    return {'texto': 'Threadfin reiniciado' if ok else 'Threadfin no vuelve a responder', 'ok': ok}
+
+
+def reinicia_plex(args):
+    ocupado, canal = sintonizador()
+    if ocupado and not args.get('forzar'):
+        return {'texto': f'Plex está grabando o reproduciendo ({canal or "un canal"}). Reiniciarlo cortaría la grabación.', 'ok': False, 'ocupado': True}
+    sh(['osascript', '-e', 'quit app "Plex Media Server"'], 30)
+    espera(lambda: http_code('http://127.0.0.1:32400/identity', 2) != 200, 20)
+    sh(['open', '-a', os.path.join(HOME, 'Applications/Plex Media Server.app')])
+    ok = espera(lambda: http_code('http://127.0.0.1:32400/identity', 2) == 200, 60)
+    return {'texto': 'Plex reiniciado' if ok else 'Plex no vuelve a responder', 'ok': ok}
+
+
+def revisa_grabaciones(args):
+    r = os.path.join(HOME, 'DVR/revisor/revisor.py')
+    if not os.path.exists(r):
+        return {'texto': 'El revisor no está instalado', 'ok': False}
+    subprocess.Popen(['/usr/bin/python3', r], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                     env={**os.environ, 'PATH': '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'})
+    return {'texto': 'Revisando: te llegará un aviso por cada grabación nueva', 'ok': True}
+
+
+def prueba_iptv(args):
+    ocupado, canal = sintonizador()
+    if ocupado:
+        return {'texto': f'El sintonizador está ocupado ({canal or "Plex"}): no hago la prueba para no cortar nada.', 'ok': False}
+    try:
+        with urllib.request.urlopen(threadfin() + '/lineup.json', timeout=8) as f:
+            lu = json.load(f)
+    except Exception:
+        return {'texto': 'Threadfin no responde', 'ok': False}
+    num = str(args.get('canal') or '1')
+    ch = next((c for c in lu if c.get('GuideNumber') == num), lu[0] if lu else None)
+    if not ch:
+        return {'texto': 'No hay canales en Threadfin', 'ok': False}
+    seg = 10
+    t0 = time.time(); n = 0; primero = None
+    try:
+        with urllib.request.urlopen(ch['URL'], timeout=15) as f:
+            while time.time() - t0 < seg:
+                b = f.read(65536)
+                if not b:
+                    break
+                if primero is None:
+                    primero = time.time() - t0
+                n += len(b)
+    except Exception as e:
+        return {'texto': f'Sin señal: {str(e)[:80]}', 'ok': False}
+    dur = max(0.1, time.time() - t0)
+    mbps = n * 8 / dur / 1e6
+    nombre = re.sub(r'^ES:\s*', '', ch.get('GuideName', '')).strip()
+    ok = mbps > 1.5
+    return {'texto': f"{nombre}: {mbps:.1f} Mbit/s, primer dato en {primero or 0:.1f} s" + ('' if ok else ' · muy poca señal'), 'ok': ok,
+            'mbps': round(mbps, 1)}
+
+
+ORDENES = {'estado': lambda a: estado(), 'reinicia_threadfin': reinicia_threadfin, 'reinicia_plex': reinicia_plex,
+           'revisa_grabaciones': revisa_grabaciones, 'prueba_iptv': prueba_iptv}
+
+
+# ---------------- ntfy ----------------
+class Agente:
+    def __init__(self, conf):
+        self.sobre = Sobre(conf['clave'])
+        self.tema = conf['tema']
+        self.vistos = {}
+        self.lock = threading.Lock()
+
+    def publica(self, obj):
+        body = self.sobre.cierra(obj).encode()
+        if len(body) > 4000:
+            obj = {**obj, 'data': {'error': 'respuesta demasiado grande'}}
+            body = self.sobre.cierra(obj).encode()
+        req = urllib.request.Request(f'{NTFY}/{self.tema}-res', data=body, method='POST')
+        for intento in range(3):
+            try:
+                urllib.request.urlopen(req, timeout=10).read()
+                return
+            except Exception as e:
+                log(f'no pude responder ({e}); reintento')
+                time.sleep(2)
+
+    def atiende(self, txt):
+        try:
+            o = self.sobre.abre(txt)
+        except Exception as e:
+            log(f'mensaje rechazado: {e}')
+            return
+        ahora = time.time() * 1000
+        if o.get('dir') != 'ord' or abs(ahora - float(o.get('ts', 0))) > 120_000:
+            log('mensaje rechazado: dirección u hora no válidas')
+            return
+        with self.lock:
+            if o['id'] in self.vistos:
+                return
+            self.vistos = {k: v for k, v in self.vistos.items() if ahora - v < 600_000}
+            self.vistos[o['id']] = ahora
+        cmd, args = o.get('cmd'), o.get('args') or {}
+        if cmd not in ORDENES:
+            self.publica({'dir': 'res', 'id': o['id'], 'ts': int(time.time() * 1000), 'ok': False, 'error': 'orden desconocida'})
+            return
+        log(f'orden: {cmd}')
+        try:
+            data = ORDENES[cmd](args)
+            self.publica({'dir': 'res', 'id': o['id'], 'ts': int(time.time() * 1000), 'ok': True, 'cmd': cmd, 'data': data})
+        except Exception as e:
+            log(f'error en {cmd}: {e}')
+            self.publica({'dir': 'res', 'id': o['id'], 'ts': int(time.time() * 1000), 'ok': False, 'cmd': cmd, 'error': str(e)[:120]})
+
+    def escucha(self):
+        espera_s = 2
+        while True:
+            try:
+                with urllib.request.urlopen(f'{NTFY}/{self.tema}-ord/json', timeout=90) as r:
+                    log('escuchando órdenes')
+                    espera_s = 2
+                    for line in r:
+                        ev = json.loads(line)
+                        if ev.get('event') == 'message':
+                            threading.Thread(target=self.atiende, args=(ev.get('message', ''),), daemon=True).start()
+            except Exception as e:
+                log(f'conexión con ntfy perdida ({e}); reconecto en {espera_s} s')
+                time.sleep(espera_s)
+                espera_s = min(60, espera_s * 2)
+
+
+if __name__ == '__main__':
+    conf = json.load(open(CONF))
+    if sys.argv[1:] == ['estado']:
+        print(json.dumps(estado(), ensure_ascii=False, indent=1))
+    elif sys.argv[1:2] == ['orden']:
+        print(json.dumps(ORDENES[sys.argv[2]]({}), ensure_ascii=False, indent=1))
+    else:
+        Agente(conf).escucha()
