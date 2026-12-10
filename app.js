@@ -16,14 +16,22 @@
   // ---------- emparejado ----------
   const b64d = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
   const b64e = (u8) => btoa(String.fromCharCode(...u8)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  if (location.hash.startsWith('#s=')) {
+  // Acepta el enlace entero o solo lo que va tras «#s=».
+  function pairFrom(txt) {
+    const m = String(txt || '').trim().match(/#s=([A-Za-z0-9_-]+)/) || String(txt || '').trim().match(/^([A-Za-z0-9_-]{40,})$/);
+    if (!m) return false;
     try {
-      const c = JSON.parse(new TextDecoder().decode(b64d(location.hash.slice(3))));
-      if (c.t && c.k) { store.set('cfg', c); store.set('last', null); setTimeout(() => toast('Emparejado con el Mac'), 400); }
-    } catch { /* enlace roto */ }
+      const c = JSON.parse(new TextDecoder().decode(b64d(m[1])));
+      if (!(c.t && c.k)) return false;
+      store.set('cfg', c); store.set('last', null);
+      return true;
+    } catch { return false; }
+  }
+  if (location.hash.startsWith('#s=')) {
+    if (pairFrom(location.hash)) setTimeout(() => toast('Emparejado con el Mac'), 400);
     history.replaceState(null, '', location.pathname);
   }
-  const cfg = store.get('cfg');
+  let cfg = store.get('cfg');
 
   // ---------- cifrado (el mismo que casa_agente.py) ----------
   const enc = new TextEncoder();
@@ -149,7 +157,9 @@
     const app = $('#app');
     if (!cfg) {
       app.innerHTML = `<section class="card pair">${ico('link')}<h1>Empareja este dispositivo</h1>
-        <p>Abre en este móvil el enlace que el Mac guardó en <code>~/DVR/casa/enlace.txt</code>. Solo hace falta una vez: la clave se queda en este dispositivo y nunca pasa por ningún servidor.</p></section>`;
+        <p>Escanea con la cámara el código que muestra el Mac, o copia allí el enlace y pégalo aquí. Solo hace falta una vez: la clave se queda en este dispositivo y nunca pasa por ningún servidor.</p>
+        <button class="pair-btn" data-act="paste">${ico('link')}Pegar enlace</button>
+        <form class="pair-form" hidden><input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pega aquí el enlace"><button>Emparejar</button></form></section>`;
       $('.foot .link').hidden = true;
       return;
     }
@@ -265,9 +275,33 @@
 
   document.addEventListener('click', (e) => {
     if (e.target.closest('#refresh')) refresh(true);
+    if (e.target.closest('[data-act="paste"]')) pastePair();
     if (e.target.closest('[data-act="unpair"]') && confirm('¿Desemparejar este dispositivo? Necesitarás el enlace del Mac para volver a usar el panel.')) {
       store.set('cfg', null); store.set('last', null); location.reload();
     }
+  });
+
+  // ---------- emparejar pegando el enlace (sirve también en la app instalada) ----------
+  function pairDone(ok) {
+    if (!ok) { toast('Ese enlace no vale: copia de nuevo el del Mac'); return; }
+    toast('Emparejado con el Mac'); setTimeout(() => location.reload(), 600);
+  }
+  async function pastePair() {
+    const form = $('.pair-form');
+    try {
+      const t = await navigator.clipboard.readText();
+      if (pairFrom(t)) return pairDone(true);
+    } catch { /* sin permiso: se pega a mano */ }
+    form.hidden = false; $('.pair-btn').hidden = true; form.querySelector('input').focus();
+  }
+  document.addEventListener('submit', (e) => {
+    if (!e.target.closest('.pair-form')) return;
+    e.preventDefault(); pairDone(pairFrom(e.target.querySelector('input').value));
+  });
+  document.addEventListener('paste', (e) => {
+    if (!e.target.closest?.('.pair-form')) return;
+    const t = e.clipboardData?.getData('text');
+    if (t && pairFrom(t)) { e.preventDefault(); pairDone(true); }
   });
 
   // ---------- aviso ----------

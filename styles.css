@@ -151,6 +151,12 @@ body.alert .aurora i:nth-child(1) { background: radial-gradient(circle, #ff5d5d,
 .pair svg { width: 52px; height: 52px; color: var(--accent); }
 .pair h1 { margin: 0; font: 700 34px/1 var(--cond); text-transform: uppercase; }
 .pair p { margin: 0; color: var(--muted); max-width: 440px; }
+.pair-btn { display: inline-flex; align-items: center; gap: 9px; margin-top: 6px; padding: 13px 22px; border: 0; border-radius: 999px; background: var(--accent); color: #08090a; font: 700 16px/1 var(--cond); letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+.pair .pair-btn svg { width: 18px; height: 18px; color: currentColor; }
+.pair-btn[hidden], .pair-form[hidden] { display: none; }
+.pair-form { display: flex; gap: 8px; width: 100%; max-width: 440px; margin-top: 6px; }
+.pair-form input { flex: 1; min-width: 0; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .05); color: var(--text); font: 15px var(--sans, inherit); }
+.pair-form button { padding: 0 16px; border: 0; border-radius: 14px; background: var(--accent); color: #08090a; font: 700 15px var(--cond); text-transform: uppercase; cursor: pointer; }
 .pair code { font-size: 13px; color: var(--text); background: rgba(255, 255, 255, .06); padding: 2px 7px; border-radius: 7px; }
 
 /* ---------- varios ---------- */
