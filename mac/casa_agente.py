@@ -176,9 +176,11 @@ def estado():
     s['threadfin'] = {'ok': c == 200, 'codigo': c, 'ocupado': ocupado, 'canal': canal}
     t0 = time.time(); r = sh(['dig', '@127.0.0.1', 'apple.com', '+short', '+time=2', '+tries=1'], timeout=5).strip()
     s['dns'] = {'ok': bool(r), 'ms': round((time.time() - t0) * 1000)}
-    # IPTV: cortes del proveedor hoy (EC 1204 = ffmpeg se cortó)
+    # IPTV: cortes del proveedor hoy (EC 1204 = ffmpeg se cortó; desde el 12/12 los apunta ffmpeg_reintenta.sh)
     hoy = datetime.now().strftime('%Y/%m/%d')
     cortes = [l for l in tail(os.path.join(HOME, 'DVR/threadfin.log'), 4000) if hoy in l and 'EC: 1204' in l]
+    cortes += [l for l in tail(CORTES, 500) if l.startswith(hoy.replace('/', '-')) and '(intento 1)' in l]
+    cortes.sort(key=lambda l: re.search(r'\d\d:\d\d:\d\d', l).group(0))
     s['iptv'] = {'cortes_hoy': len(cortes),
                  'ultimo_corte': (re.search(r'(\d\d:\d\d):\d\d', cortes[-1]).group(1) if cortes else None)}
     # guía
@@ -959,8 +961,49 @@ def actualiza_guia(args=None):
     return {'texto': 'Actualizando la guía y la lista de canales; tarda unos minutos', 'ok': True}
 
 
+CORTES = os.path.join(HOME, 'DVR/cortes_iptv.log')   # lo escribe ~/DVR/ffmpeg_reintenta.sh
+_vg = {'rescate': 0, 'aviso': 0, 'cortes': None}
+
+
+def avisa_movil(titulo, texto):
+    """aviso al móvil por el mismo tema de ntfy que usa vigilancia.sh"""
+    try:
+        m = re.search(r'^TOPIC=["\']?([^"\'\s]+)', open(os.path.join(HOME, 'DVR/vigilancia.conf')).read(), re.M)
+        if m:
+            r = urllib.request.Request(f'{NTFY}/{m.group(1)}', data=texto.encode(),
+                                       headers={'Title': titulo, 'Tags': 'warning', 'Priority': 'high'})
+            urllib.request.urlopen(r, timeout=10).read()
+    except Exception as e:
+        log(f'aviso al móvil: {e}')
+
+
+def vigila_grabacion():
+    """Durante una grabación: avisa de los cortes del IPTV y, si Plex se queda reconectando a
+    Threadfin una y otra vez (grabando el mismo trozo en bucle), reinicia Threadfin."""
+    ahora = time.time()
+    n = os.path.getsize(CORTES) if os.path.exists(CORTES) else 0
+    nuevos, _vg['cortes'] = (n - _vg['cortes'] if _vg['cortes'] is not None else 0), n
+    if not sintonizador()[0]:
+        return
+    if nuevos > 0 and ahora - _vg['aviso'] > 900:
+        _vg['aviso'] = ahora
+        avisa_movil('Corte del IPTV', 'El IPTV se ha cortado durante la grabacion y ya se ha vuelto a conectar. '
+                    'Se pierden unos segundos.')
+    lim = datetime.fromtimestamp(ahora - 180).strftime('%Y/%m/%d %H:%M:%S')
+    rec = [l for l in (re.sub(r'\x1b\[[0-9;]*m', '', l) for l in tail(os.path.join(HOME, 'DVR/threadfin.log'), 300))
+           if '(Clients: 2)' in l and l[:19] >= lim]
+    if len(rec) >= 3 and ahora - _vg['rescate'] > 600:
+        _vg['rescate'] = ahora
+        log('grabación atascada (Plex reconecta una y otra vez): reinicio Threadfin')
+        r = reinicia_threadfin({})
+        with open(CORTES, 'a') as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} grabación atascada: Threadfin reiniciado ({'ok' if r['ok'] else 'no responde'})\n")
+        avisa_movil('Grabacion atascada', 'Plex se habia quedado grabando el mismo trozo en bucle. '
+                    + ('He reiniciado Threadfin y la grabacion sigue.' if r['ok'] else 'He intentado reiniciar Threadfin pero no responde.'))
+
+
 def casa_vigia():
-    """hilo: internet cada minuto, red cada 5 min, velocidad a las 5:30 y copia a las 4:30"""
+    """hilo: internet y grabación en curso cada minuto, red cada 5 min, velocidad a las 5:30 y copia a las 4:30"""
     time.sleep(10)
     hecho = {}
     n = 0
@@ -969,6 +1012,10 @@ def casa_vigia():
             mide_internet()
         except Exception as e:
             log(f'internet: {e}')
+        try:
+            vigila_grabacion()
+        except Exception as e:
+            log(f'vigila grabación: {e}')
         if n % 5 == 0:
             try:
                 barre_red()
