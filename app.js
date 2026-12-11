@@ -173,7 +173,7 @@
     if (!MF || !r.ini) return null;
     const t = norm(r.t), hit = (id) => { const x = MF.teams[id] || {}; return [x.n, x.s].some((n) => n && norm(n).split(/\s+/).some((w) => w.length > 3 && t.includes(w))); };
     const m = MF.matches.find((m) => Math.abs(Date.parse(m.d) / 1000 - r.ini) < 5400 && (hit(m.h) || hit(m.a)));
-    return m ? { d: m.d, h: MF.teams[m.h], a: MF.teams[m.a] } : null;
+    return m ? { d: m.d, h: { ...MF.teams[m.h], id: m.h }, a: { ...MF.teams[m.a], id: m.a } } : null;
   }
   const when = (ini) => { const d = new Date(ini * 1000), t = new Date(), dd = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5);
     return dd === 0 ? 'hoy' : dd === 1 ? 'mañana' : d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' }); };
@@ -276,7 +276,7 @@
     const hechas = row ? [...row.s].filter((c) => 'onxl'.includes(c)).length : 0, okp = row && hechas ? Math.round(100 * [...row.s].filter((c) => c === 'o').length / hechas) : null;
     const chLvl = !row || !row.u ? '' : row.u === 'o' ? 'ok' : row.u === 'l' ? 'warn' : 'bad';
     const vs = nx && matchFor(nx), pr = nx && parseRec(nx.t);
-    const side = (t, cls) => `<div class="vs-t ${cls}">${t?.l ? `<img class="crest-cu" src="https://a.espncdn.com/combiner/i?img=${t.l}&w=160&h=160&scale=crop&cquality=80" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'crest-cu mono',textContent:'${esc((t.a || '?').slice(0, 3))}'}))">` : ''}<b>${esc(t?.s || t?.n || '')}</b></div>`;
+    const side = (t, cls) => `<div class="vs-t ${cls}">${t?.l ? `<img class="crest-cu" src="escudos/${esc(t.id)}.png" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'crest-cu mono',textContent:'${esc((t.a || '?').slice(0, 3))}'}))">` : `<span class="crest-cu mono">${esc((t?.a || '?').slice(0, 3))}</span>`}<b>${esc(t?.s || t?.n || '')}</b></div>`;
     const nextCh = !nx ? tile('w2', 'Canal del próximo partido', 'nada programado', '', '<p class="empty">Cuando programes una grabación, aquí verás si su canal está emitiendo bien.</p>')
       : tile(`w2 chnext ${chLvl === 'bad' ? 'bad' : ''}`, 'Canal del próximo partido', vs ? `${esc(pr.comp || '')}${pr.comp ? ' · ' : ''}${esc(when(nx.ini))}` : esc(pr.name), rbtn('comprueba_canales', 'scan', 'Comprobar los canales ahora'),
         `${badge(chLvl || 'warn', !row || !row.u ? 'Sin comprobar todavía' : row.u === 'o' ? 'Está emitiendo' : row.u === 'l' ? 'Emite, pero lento' : 'No emite: da el relleno')}
