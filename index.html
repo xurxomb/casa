@@ -5,40 +5,55 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>MiHOME</title>
   <meta name="description" content="El estado del servidor de casa: Plex, Threadfin, IPTV, DNS, disco y grabaciones.">
-  <meta name="theme-color" content="#08090a">
-  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
   <meta name="robots" content="noindex">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="MiHOME">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://ntfy.sh">
-  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
-
-  <header class="top">
-    <div class="brand">
-      <img src="icon.svg" alt="" width="36" height="36">
+  <!-- barra lateral: cristal flotante en el Mac, barra de pestañas abajo en el móvil -->
+  <nav class="side" id="side" aria-label="Secciones">
+    <div class="side-head">
+      <img src="icon.svg" alt="" width="26" height="26">
       <div><b>MiHOME</b><small id="macName">Servidor</small></div>
     </div>
-    <button id="refresh" class="icon-btn" aria-label="Actualizar">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
-    </button>
-  </header>
+    <ul class="nav" id="nav"></ul>
+  </nav>
 
-  <main id="app" class="app" aria-live="polite"></main>
+  <div class="main">
+    <header class="bar">
+      <div class="tb-group">
+        <button id="sideBtn" class="tb" aria-label="Mostrar u ocultar la barra lateral" title="Mostrar u ocultar la barra lateral (⌃⌘S)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M9.5 4.5v15M5.5 8h1.5M5.5 11h1.5"/></svg>
+        </button>
+      </div>
+      <div class="bar-title"><b id="barTitle">MiHOME</b><small id="barSub"></small></div>
+      <div class="tb-group">
+        <button class="tb" data-act="clean" aria-label="Limpiar disco" title="Limpiar disco">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6zM18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg>
+        </button>
+        <button id="refresh" class="tb" aria-label="Actualizar" title="Actualizar (⌘R)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
+        </button>
+      </div>
+    </header>
 
-  <footer class="foot">
-    <span class="lock"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>Cifrado de punta a punta entre el Mac y este dispositivo</span>
-    <button class="link" data-act="unpair">Desemparejar</button>
-  </footer>
+    <main id="app" class="app" aria-live="polite"></main>
+
+    <footer class="foot">
+      <span class="lock"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>Cifrado de punta a punta entre el Mac y este dispositivo</span>
+      <span class="accents" id="accents" role="group" aria-label="Color de acento"></span>
+      <button class="link" data-act="unpair">Desemparejar</button>
+    </footer>
+  </div>
 
   <div id="toast" class="toast" role="status"></div>
   <script src="app.js" defer></script>

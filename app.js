@@ -130,6 +130,10 @@
     test: '<path d="M5 19l4-9 4 6 3-4 3 7"/><circle cx="17.5" cy="5.5" r="2"/>',
     rec: '<rect x="2.5" y="5.5" width="14" height="13" rx="3"/><path d="M16.5 10.5l5-3v9l-5-3"/>',
     bell: '<path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/>',
+    gauge: '<path d="M4.6 17.5a8.5 8.5 0 1 1 14.8 0"/><path d="M12 14l3.6-4.2"/><circle cx="12" cy="14" r="1.3"/>',
+    stack: '<rect x="3.5" y="4" width="17" height="6.5" rx="2"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="2"/><path d="M7 7.25h.01M7 16.75h.01"/>',
+    wrench: '<path d="M15 4.5a4.5 4.5 0 0 0-4.2 6.1L4.5 16.9a1.9 1.9 0 0 0 2.6 2.6l6.3-6.3A4.5 4.5 0 0 0 19.5 9l-2.7 2.7-2.6-.9-.9-2.6z"/>',
+    x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
     link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   };
   const ico = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
@@ -154,93 +158,113 @@
 
   // ---------- pintar ----------
   let S = store.get('last'), busy = false, actResult = {}, feed = null;
-  let animated = false;
+  const running = new Set();   // órdenes enviadas que aún esperan respuesta (evita mandarlas dos veces)
+  const SECS = [['resumen', 'Resumen', 'gauge'], ['servicios', 'Servicios', 'stack'], ['grabaciones', 'Grabaciones', 'rec'], ['mantenimiento', 'Mantenimiento', 'wrench'], ['avisos', 'Avisos', 'bell']];
+  $('#nav').innerHTML = SECS.map(([id, n, ic], i) => `<li><a href="#${id}" data-sec="${id}" title="${n} (⌘${i + 1})">${ico(ic)}<span>${n}</span><i class="badge"></i></a></li>`).join('');
+
+  // colores de acento de macOS: la persona elige, como en Ajustes del Sistema
+  const ACC = { azul: ['#007aff', 'Azul'], morado: ['#953d96', 'Morado'], rosa: ['#f74f9e', 'Rosa'], rojo: ['#e0383e', 'Rojo'], naranja: ['#f7821b', 'Naranja'], amarillo: ['#ffc600', 'Amarillo'], verde: ['#62ba46', 'Verde'], grafito: ['#8c8c8c', 'Grafito'] };
+  $('#accents').innerHTML = Object.entries(ACC).map(([k, [c, n]]) => `<button data-accent="${k}" style="--c:${c}" aria-label="${n}" title="${n}"></button>`).join('');
+  function setAccent(k) {
+    if (!ACC[k]) k = 'azul';
+    document.documentElement.style.setProperty('--accent', ACC[k][0]);
+    document.documentElement.style.setProperty('--on-accent', k === 'amarillo' ? '#000' : '#fff');
+    store.set('accent', k);
+    document.querySelectorAll('[data-accent]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.accent === k)));
+  }
+  setAccent(store.get('accent', 'azul'));
+  if (store.get('noside')) document.body.classList.add('noside');
+
   function render() {
     const app = $('#app');
+    document.body.classList.toggle('unpaired', !cfg);
     if (!cfg) {
-      app.innerHTML = `<section class="card pair">${ico('link')}<h1>Empareja este dispositivo</h1>
+      app.innerHTML = `<section class="pair">${ico('link')}<h1>Empareja este dispositivo</h1>
         <p>Escanea con la cámara el código que muestra el Mac, o copia allí el enlace y pégalo aquí. Solo hace falta una vez: la clave se queda en este dispositivo y nunca pasa por ningún servidor.</p>
-        <button class="pair-btn" data-act="paste">${ico('link')}Pegar enlace</button>
-        <form class="pair-form" hidden><input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pega aquí el enlace"><button>Emparejar</button></form></section>`;
+        <button class="pb primary pair-btn" data-act="paste">${ico('link')}Pegar enlace</button>
+        <form class="pair-form" hidden><input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pega aquí el enlace"><button class="pb primary">Emparejar</button></form></section>`;
       $('.foot .link').hidden = true;
+      $('#barTitle').textContent = 'MiHOME';
       return;
     }
-    if (!S) { app.innerHTML = '<div class="skel"></div><div class="bento"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>'; return; }
-    if (!animated) { animated = true; app.classList.add('anim'); setTimeout(() => app.classList.remove('anim'), 1200); }
+    if (!S) { app.innerHTML = `<div class="skel big"></div><div class="grid">${'<div class="skel"></div>'.repeat(4)}</div>`; updateSub(); return; }
     const s = S, P = problems(s), bad = P.filter((x) => x[0] === 'bad').length;
-    const old = Date.now() / 1000 - s.ts > 300;
-    document.body.classList.toggle('alert', bad > 0);
+    const lvl = bad ? 'bad' : P.length ? 'warn' : 'ok';
     $('#macName').textContent = s.mac.nombre || 'Servidor';
-    const c = bad ? 'var(--bad)' : P.length ? 'var(--warn)' : 'var(--ok)';
-    const okCount = 8 - Math.min(8, P.length);
     const title = !P.length ? 'Todo en orden' : bad ? (bad > 1 ? `${bad} cosas fallan` : 'Algo falla') : (P.length > 1 ? `${P.length} avisos` : 'Un aviso');
-    const t = (k, cls, label, v, sub, extra = '') => `<article class="card tile ${cls}"><div class="k">${ico(k)}${label}<span class="dot"></span></div><div class="v">${v}</div><div class="s">${sub}</div>${extra}</article>`;
+    const t = (k, cls, label, v, sub, extra = '') => `<article class="tile ${cls}"><div class="k">${ico(k)}<span>${label}</span><i class="dot"></i></div><div class="v">${v}</div><div class="s">${sub}</div>${extra}</article>`;
     const usedPct = s.disco ? Math.round(100 * (1 - s.disco.libre / s.disco.total)) : 0;
     const now = (s.grab.proximas || []).filter((r) => r.st === 'inprogress');
     const next = (s.grab.proximas || []).filter((r) => r.st !== 'inprogress');
+    const ult = s.grab.ultimas || [];
+    const act = (cmd, ic, name, sub, label, danger = false) => `<div class="row"><span class="ri ${danger ? 'warn' : 'acc'}">${ico(ic)}</span><div class="rt"><b>${name}</b><small>${sub}</small></div>${pbtn(cmd, name, label, danger)}</div>`;
     app.innerHTML = `
-      <section class="card hero">
-        <div class="ring" style="--c:${c};--p:${okCount / 8}">${ico(P.length ? 'warn' : 'ok')}</div>
-        <div>
-          <h1>${title}</h1>
-          ${P.length ? `<ul>${P.map(([k, x]) => `<li class="${k}">${esc(x)}</li>`).join('')}</ul>` : `<p>Plex, Threadfin, IPTV, DNS y disco funcionan.${now.length ? ' Ahora mismo está grabando.' : ''}</p>`}
-          <span class="stale ${old ? 'old' : ''}"><i></i>${busy ? 'Preguntando al Mac…' : `Datos del Mac ${ago(s.ts)}`}</span>
+      <section class="sec" id="resumen">
+        <div class="status ${lvl}">
+          <span class="bdg">${ico(P.length ? 'warn' : 'ok')}</span>
+          <div><h1>${title}</h1>${P.length ? `<ul class="issues">${P.map(([k, x]) => `<li class="${k}">${esc(x)}</li>`).join('')}</ul>` : `<p>Plex, Threadfin, IPTV, DNS y disco funcionan.${now.length ? ' Ahora mismo está grabando.' : ''}</p>`}</div>
         </div>
       </section>
-      <section class="bento">
-        ${t('plex', s.plex.ok ? '' : 'bad', 'Plex', s.plex.ok ? 'En marcha' : 'Caído', s.plex.ok ? `responde en ${s.plex.ms} ms` : `código ${s.plex.codigo}`)}
-        ${t('tuner', !s.threadfin.ok ? 'bad' : s.threadfin.ocupado ? 'warn' : '', 'Sintonizador', !s.threadfin.ok ? 'Caído' : s.threadfin.ocupado ? '<span class="live-dot"></span>En uso' : 'Libre', !s.threadfin.ok ? 'Threadfin no responde' : s.threadfin.ocupado ? esc(s.threadfin.canal || 'Plex lo está usando') : 'Threadfin listo · 1 sintonizador')}
-        ${t('wave', s.iptv.cortes_hoy >= 3 ? 'warn' : '', 'IPTV', `${s.iptv.cortes_hoy}<small>${s.iptv.cortes_hoy === 1 ? 'corte' : 'cortes'}</small>`, s.iptv.ultimo_corte ? `hoy · el último a las ${s.iptv.ultimo_corte}` : 'sin cortes hoy')}
-        ${t('shield', s.dns.ok ? '' : 'bad', 'AdGuard', s.dns.ok ? `${s.dns.ms}<small>ms</small>` : 'Caído', s.dns.ok ? 'el DNS de casa responde' : 'sin DNS: puede fallar internet')}
-        ${s.disco ? t('disk', s.disco.libre < 15e9 ? 'bad' : s.disco.libre < 40e9 ? 'warn' : '', 'Disco', `${GB(s.disco.libre)}<small>GB libres</small>`, `de ${GB(s.disco.total)} GB · grabaciones ${GB(s.disco.grabaciones || 0)} GB`, `<div class="bar"><b style="width:${usedPct}%"></b></div><button class="tile-btn" data-act="clean">${ico('sparkle')}Limpiar</button>`) : ''}
-        ${t('bolt', !s.energia.cargador || !s.energia.despierto ? 'warn' : '', 'Energía', `${s.energia.bateria ?? '–'}<small>%</small>`, `${s.energia.cargador ? 'con cargador' : 'sin cargador'} · ${s.energia.despierto ? 'no se duerme' : 'se dormirá'}`)}
-        ${t('guide', '', 'Guía', s.guia.ultima ? esc(s.guia.ultima.slice(11)) : '–', s.guia.ultima ? `${day(Date.parse(s.guia.ultima.replace(' ', 'T')) / 1000)} · ${Number(s.guia.programas || 0).toLocaleString('es-ES')} programas` : 'sin registro')}
-        ${t('mac', '', 'Mac', s.mac.arranque ? up(s.mac.arranque) : '–', `encendido · carga ${String(s.mac.carga).replace('.', ',')} · ${esc(s.mac.ip || 'sin red')}`)}
-      </section>
-      ${cleanHtml()}
-      <section class="card">
-        <h2>${ico('rec')}Grabaciones</h2>
-        <div class="recs">
-          ${now.map((r) => `<div class="rec"><span class="ic on"><span class="live-dot" style="margin:0"></span></span><div><b>${esc(r.t)}</b><small>Grabando · canal ${esc(r.ch)}</small></div><span class="tm">hasta ${hm(r.fin)}</span></div>`).join('')}
-          ${next.length ? `<div class="sub">Próximas</div>` + next.map((r) => `<div class="rec"><span class="ic">${ico('guide')}</span><div><b>${esc(r.t)}</b><small>canal ${esc(r.ch)}${r.st === 'error' ? ' · <span style="color:var(--bad)">choca con otra</span>' : ''}</small></div><span class="tm">${day(r.ini)} ${hm(r.ini)}</span></div>`).join('') : ''}
-          ${(s.grab.ultimas || []).length ? `<div class="sub">Últimas</div>` + s.grab.ultimas.map((r) => `<div class="rec"><span class="ic ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : ''}">${r.ok === true ? '✓' : r.ok === false ? '!' : '·'}</span><div><b>${esc(r.t)}</b><small>${r.ok === true ? 'revisada: bien' : r.ok === false ? '' : 'sin revisar'}${r.visto ? ' · vista' : ''}${r.dur ? ` · ${dur(r.dur)}` : ''}</small>${r.fallo ? `<small class="why">${esc(r.fallo)}</small>` : ''}</div><span class="tm">${r.ini ? `${day(r.ini)}` : ''}</span>${r.rk ? `<button class="del" data-del="${esc(r.rk)}" aria-label="Borrar grabación">${ico('trash')}<span>¿Borrar?</span></button>` : ''}</div>`).join('') : ''}
-          ${!now.length && !next.length && !(s.grab.ultimas || []).length ? `<p class="empty">${s.grab.vinculado ? 'No hay grabaciones programadas ni hechas.' : 'Vincula el revisor de grabaciones con Plex para ver aquí las programadas.'}</p>` : ''}
+      <section class="sec" id="servicios">
+        <h2 class="sh">Servicios</h2>
+        <div class="grid">
+          ${t('plex', s.plex.ok ? '' : 'bad', 'Plex', s.plex.ok ? 'En marcha' : 'Caído', s.plex.ok ? `responde en ${s.plex.ms} ms` : `código ${s.plex.codigo}`)}
+          ${t('tuner', !s.threadfin.ok ? 'bad' : s.threadfin.ocupado ? 'warn' : '', 'Sintonizador', !s.threadfin.ok ? 'Caído' : s.threadfin.ocupado ? '<span class="live-dot"></span>En uso' : 'Libre', !s.threadfin.ok ? 'Threadfin no responde' : s.threadfin.ocupado ? esc(s.threadfin.canal || 'Plex lo está usando') : 'Threadfin listo · 1 sintonizador')}
+          ${t('wave', s.iptv.cortes_hoy >= 3 ? 'warn' : '', 'IPTV', `${s.iptv.cortes_hoy}<small>${s.iptv.cortes_hoy === 1 ? 'corte' : 'cortes'}</small>`, s.iptv.ultimo_corte ? `hoy · el último a las ${s.iptv.ultimo_corte}` : 'sin cortes hoy')}
+          ${t('shield', s.dns.ok ? '' : 'bad', 'AdGuard', s.dns.ok ? `${s.dns.ms}<small>ms</small>` : 'Caído', s.dns.ok ? 'el DNS de casa responde' : 'sin DNS: puede fallar internet')}
+          ${s.disco ? t('disk', s.disco.libre < 15e9 ? 'bad' : s.disco.libre < 40e9 ? 'warn' : '', 'Disco', `${GB(s.disco.libre)}<small>GB libres</small>`, `de ${GB(s.disco.total)} GB · grabaciones ${GB(s.disco.grabaciones || 0)} GB`, `<div class="meter"><b style="width:${usedPct}%"></b></div>${clean ? '' : `<button class="pb" data-act="clean">${ico('sparkle')}Limpiar…</button>`}`) : ''}
+          ${t('bolt', !s.energia.cargador || !s.energia.despierto ? 'warn' : '', 'Energía', `${s.energia.bateria ?? '–'}<small>%</small>`, `${s.energia.cargador ? 'con cargador' : 'sin cargador'} · ${s.energia.despierto ? 'no se duerme' : 'se dormirá'}`)}
+          ${t('guide', '', 'Guía', s.guia.ultima ? esc(s.guia.ultima.slice(11)) : '–', s.guia.ultima ? `${day(Date.parse(s.guia.ultima.replace(' ', 'T')) / 1000)} · ${Number(s.guia.programas || 0).toLocaleString('es-ES')} programas` : 'sin registro')}
+          ${t('mac', '', 'Mac', s.mac.arranque ? up(s.mac.arranque) : '–', `encendido · carga ${String(s.mac.carga).replace('.', ',')} · ${esc(s.mac.ip || 'sin red')}`)}
         </div>
+        ${cleanHtml()}
       </section>
-      <section class="card">
-        <h2>${ico('restart')}Acciones<span class="count">mantén pulsado</span></h2>
-        <div class="acts">
-          ${actBtn('reinicia_threadfin', 'restart', 'Reiniciar Threadfin', 'Si los canales no cargan o se repiten', 'danger')}
-          ${actBtn('reinicia_plex', 'plex', 'Reiniciar Plex', 'Si Plex no responde. No lo hace si está grabando', 'danger')}
-          ${actBtn('prueba_iptv', 'test', 'Probar el IPTV', '10 s del canal 1: velocidad de la señal')}
-          ${actBtn('revisa_grabaciones', 'scan', 'Revisar grabaciones', 'Analiza ya las que falten')}
+      <section class="sec" id="grabaciones">
+        <h2 class="sh">Grabaciones${ult.length ? '<small class="fine">pasa el puntero por una para borrarla</small><small class="coarse">toca la papelera para borrarla</small>' : ''}</h2>
+        ${now.length ? `<div class="gl">Grabando ahora</div><div class="group">${now.map((r) => `<div class="row"><span class="ri live"><i class="live-dot"></i></span><div class="rt"><b>${esc(r.t)}</b><small>canal ${esc(r.ch)}</small></div><span class="tm">hasta ${hm(r.fin)}</span></div>`).join('')}</div>` : ''}
+        ${next.length ? `<div class="gl">Próximas</div><div class="group">${next.map((r) => `<div class="row"><span class="ri acc">${ico('guide')}</span><div class="rt"><b>${esc(r.t)}</b><small>canal ${esc(r.ch)}${r.st === 'error' ? ' · <span class="why">choca con otra</span>' : ''}</small></div><span class="tm">${day(r.ini)} ${hm(r.ini)}</span></div>`).join('')}</div>` : ''}
+        ${ult.length ? `<div class="gl">Últimas</div><div class="group">${ult.map((r) => `<div class="row"><span class="ri ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : ''}">${r.ok === true ? ico('ok') : r.ok === false ? '!' : ico('rec')}</span><div class="rt"><b>${esc(r.t)}</b><small>${r.ok === true ? 'revisada: bien' : r.ok === false ? 'con fallos' : 'sin revisar'}${r.visto ? ' · vista' : ''}${r.dur ? ` · ${dur(r.dur)}` : ''}</small>${r.fallo ? `<small class="why">${esc(r.fallo)}</small>` : ''}</div><span class="tm">${r.ini ? day(r.ini) : ''}</span>${r.rk ? `<button class="del" data-del="${esc(r.rk)}" data-confirm aria-label="Borrar grabación de Plex y del disco" title="Borrar de Plex y del disco">${ico('trash')}<span>¿Borrar?</span></button>` : ''}</div>`).join('')}</div>` : ''}
+        ${!now.length && !next.length && !ult.length ? `<div class="group"><p class="empty">${s.grab.vinculado ? 'No hay grabaciones programadas ni hechas.' : 'Vincula el revisor de grabaciones con Plex para ver aquí las programadas.'}</p></div>` : ''}
+      </section>
+      <section class="sec" id="mantenimiento">
+        <h2 class="sh">Mantenimiento<small>lo que reinicia pide confirmación</small></h2>
+        <div class="group">
+          ${act('reinicia_threadfin', 'restart', 'Reiniciar Threadfin', 'Si los canales no cargan o se repiten', 'Reiniciar…', true)}
+          ${act('reinicia_plex', 'plex', 'Reiniciar Plex', 'Si Plex no responde. No lo hace si está grabando', 'Reiniciar…', true)}
+          ${act('prueba_iptv', 'test', 'Probar el IPTV', '10 s del canal 1: velocidad de la señal', 'Probar')}
+          ${act('revisa_grabaciones', 'scan', 'Revisar grabaciones', 'Analiza ya las que falten', 'Revisar')}
         </div>
-        ${Object.entries(actResult).map(([k, r]) => `<div class="result ${r.ok ? 'ok' : 'bad'}">${esc(r.texto)}${r.ocupado ? `<br>${actBtn('reinicia_plex:forzar', 'warn', 'Reiniciar igualmente', 'Corta lo que esté grabando', 'danger')}` : ''}</div>`).join('')}
+        ${Object.entries(actResult).map(([k, r]) => `<div class="note ${r.ok ? 'ok' : 'bad'}"><span>${esc(r.texto)}</span>${r.ocupado ? pbtn('reinicia_plex:forzar', 'Reiniciar Plex igualmente', 'Reiniciar igualmente…', true) : ''}</div>`).join('')}
       </section>
-      ${cfg.v ? `<section class="card"><h2>${ico('bell')}Avisos de vigilancia<span class="count">últimas 12 h</span></h2><div class="feed">${feedHtml()}</div></section>` : ''}`;
+      ${cfg.v ? `<section class="sec" id="avisos"><h2 class="sh">Avisos de vigilancia<small>últimas 12 h</small></h2><div class="group" id="feed">${feedHtml()}</div></section>` : ''}`;
+    // insignias de la barra lateral
+    const badge = (id, n, cls) => { const b = $(`[data-sec="${id}"] .badge`); b.textContent = n || ''; b.className = `badge ${cls || ''}`; };
+    badge('resumen', P.length, bad ? '' : 'warn');
+    badge('grabaciones', ult.filter((r) => r.ok === false).length, 'warn');
+    $('[data-sec="avisos"]').parentElement.hidden = !cfg.v;
+    updateSub(); track();
   }
-  const actBtn = (cmd, ic, b, small, cls = '') => `<button class="act ${cls}" data-cmd="${cmd}"><span class="fill"></span>${ico(ic)}<div><b>${b}</b><small>${small}</small></div></button>`;
+  // botón de Mac; los que reinician o borran piden un segundo clic para confirmar
+  const pbtn = (cmd, name, label, danger) => `<button class="pb${danger ? ' danger' : ''}${running.has(cmd.split(':')[0]) ? ' busy' : ''}" data-cmd="${cmd}" data-label="${esc(name)}"${danger ? ' data-confirm' : ''}>${label}</button>`;
+
   // ---------- limpiar el disco ----------
   let clean = null;   // null · {loading} · {items, sel:Set} · {error}
   const fmtB = (b) => (b == null ? '' : b >= 1e9 ? `${(b / 1e9).toFixed(1).replace('.', ',')} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : b > 0 ? '<1 MB' : 'vacío');
   function cleanHtml() {
     if (!clean) return '';
-    const head = `<h2>${ico('sparkle')}Limpiar disco<button class="x" data-act="clean-close" aria-label="Cerrar">✕</button></h2>`;
-    if (clean.loading) return `<section class="card clean">${head}<p class="empty">Mirando qué se puede borrar…</p></section>`;
-    if (clean.error) return `<section class="card clean">${head}<p class="empty">${esc(clean.error)}</p></section>`;
+    const head = `<div class="gh">${ico('sparkle')}Limpiar disco<button class="x" data-act="clean-close" aria-label="Cerrar" title="Cerrar (Esc)">${ico('x')}</button></div>`;
+    if (clean.loading) return `<div class="group clean">${head}<div class="row"><span class="spinner"></span><div class="rt"><small>Mirando qué se puede borrar…</small></div><span></span></div></div>`;
+    if (clean.error) return `<div class="group clean">${head}<p class="empty">${esc(clean.error)}</p></div>`;
     const sel = clean.items.filter((i) => clean.sel.has(i.id));
     const total = sel.reduce((a, i) => a + (i.b || 0), 0);
-    const rows = clean.items.map((i) => `<button class="ci ${clean.sel.has(i.id) ? 'on' : ''} ${i.no ? 'no' : ''} ${i.def ? '' : 'opt'}" data-clean="${esc(i.id)}" ${i.no ? 'disabled' : ''}>
-        <span class="box">${clean.sel.has(i.id) ? '✓' : ''}</span>
-        <span class="ct"><b>${esc(i.n)}</b><small>${esc(i.d)}</small></span>
-        <span class="cb">${i.no ? '' : esc(fmtB(i.b))}</span></button>`).join('');
-    const opt = `<p class="hint">${clean.items.some((i) => !i.def && !i.no) ? 'Lo de las pruebas y UHF no viene marcado: márcalo solo si ya no lo quieres. ' : ''}Esto no toca las grabaciones de Plex: esas se borran una a una con la papelera de cada grabación.</p>`;
-    return `<section class="card clean">${head}<div class="cl">${rows}</div>${opt}
-      ${sel.length ? actBtn('limpieza', 'sparkle', total ? `Liberar ${fmtB(total)}` : 'Limpiar', 'Mantén pulsado · lo marcado se borra para siempre', 'danger') : '<p class="hint">Marca algo para limpiar.</p>'}</section>`;
+    const rows = clean.items.map((i) => `<label class="row ${i.no ? 'no' : ''}"><input type="checkbox" data-clean="${esc(i.id)}" ${clean.sel.has(i.id) ? 'checked' : ''} ${i.no ? 'disabled' : ''}><div class="rt"><b>${esc(i.n)}</b><small>${esc(i.d)}</small></div><span class="tm">${i.no ? '' : esc(fmtB(i.b))}</span></label>`).join('');
+    const hint = `${clean.items.some((i) => !i.def && !i.no) ? 'Lo de las pruebas y UHF no viene marcado: márcalo solo si ya no lo quieres. ' : ''}Esto no toca las grabaciones de Plex: esas se borran una a una con su papelera.`;
+    return `<div class="group clean">${head}${rows}<div class="gf"><small>${hint}</small>${sel.length ? pbtn('limpieza', 'Limpiar disco', total ? `Liberar ${fmtB(total)}…` : 'Limpiar…', true) : '<button class="pb" disabled>Liberar</button>'}</div></div>`;
   }
   async function openClean() {
+    if (!cfg || clean?.loading) return;
     clean = { loading: true }; render();
-    $('.clean')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    goSec('servicios');
     try {
       const r = await send('limpieza', {});
       clean = { items: r.items, sel: new Set(r.items.filter((i) => i.def && !i.no).map((i) => i.id)) };
@@ -251,13 +275,33 @@
   function feedHtml() {
     if (feed === null) return '<p class="empty">Cargando…</p>';
     if (!feed.length) return '<p class="empty">Sin avisos: nada que contar.</p>';
-    return feed.slice(0, 12).map((e) => `<div class="ev"><time>${hm(e.time)}</time><div><b>${esc(e.title || 'Aviso')}</b><p>${esc((e.message || '').slice(0, 300))}</p></div></div>`).join('');
+    return feed.slice(0, 12).map((e) => `<div class="row ev"><time>${hm(e.time)}</time><div class="rt"><b>${esc(e.title || 'Aviso')}</b><p>${esc((e.message || '').slice(0, 300))}</p></div></div>`).join('');
   }
+
+  // ---------- barra de herramientas y barra lateral ----------
+  function updateSub() { $('#barSub').textContent = busy ? 'Preguntando al Mac…' : S ? `${S.mac.nombre || 'Mac'} · datos ${ago(S.ts)}` : ''; }
+  function track() {
+    const secs = [...document.querySelectorAll('.sec')];
+    if (!secs.length) return;
+    let cur = secs[0].id;
+    for (const x of secs) if (x.getBoundingClientRect().top <= 110) cur = x.id;
+    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) cur = secs[secs.length - 1].id;
+    document.querySelectorAll('[data-sec]').forEach((a) => a.classList.toggle('on', a.dataset.sec === cur));
+    const n = SECS.find((x) => x[0] === cur);
+    if (n) $('#barTitle').textContent = n[1];
+  }
+  addEventListener('scroll', track, { passive: true });
+  addEventListener('resize', track);
+  function goSec(id) {
+    const el = document.getElementById(id); if (!el) return;
+    el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  }
+  function toggleSide() { const on = document.body.classList.toggle('noside'); store.set('noside', on || null); }
 
   // ---------- refrescar ----------
   async function refresh(manual = false) {
     if (!cfg || busy) return;
-    busy = true; $('#refresh').classList.add('spin'); render();
+    busy = true; $('#refresh').classList.add('spin'); updateSub();
     try {
       S = await send('estado'); store.set('last', S);
       if (manual) toast('Actualizado');
@@ -271,27 +315,29 @@
       const txt = await fetch(`${NTFY}/${cfg.v}/json?poll=1&since=12h`, { cache: 'no-store' }).then((r) => r.text());
       feed = txt.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.event === 'message').reverse();
     } catch { feed = feed || []; }
-    const f = $('.feed'); if (f) f.innerHTML = feedHtml();
+    const f = $('#feed'); if (f) f.innerHTML = feedHtml();
   }
 
-  // ---------- acciones: mantener pulsado para confirmar ----------
-  const HOLD = 900;
-  let holdT = null;
-  function startHold(btn) {
-    if (btn.classList.contains('busy')) return;
-    clearTimeout(holdT);
-    btn.style.setProperty('--hold', HOLD + 'ms');
-    btn.classList.add('holding');
-    navigator.vibrate?.(8);
-    holdT = setTimeout(() => { btn.classList.remove('holding'); navigator.vibrate?.([12, 40, 12]); run(btn); }, HOLD);
+  // ---------- acciones: lo que reinicia o borra pide un segundo clic ----------
+  let armT = null;
+  function disarm() {
+    clearTimeout(armT);
+    document.querySelectorAll('.armed').forEach((b) => { b.classList.remove('armed'); if (b.dataset.orig) { b.innerHTML = b.dataset.orig; delete b.dataset.orig; } });
   }
-  function cancelHold(btn) { clearTimeout(holdT); btn?.classList.remove('holding'); }
+  function confirmed(btn) {
+    if (btn.classList.contains('armed')) { disarm(); return true; }
+    disarm();
+    btn.classList.add('armed');
+    if (btn.classList.contains('pb')) { btn.dataset.orig = btn.innerHTML; btn.textContent = 'Confirmar'; }
+    navigator.vibrate?.(8);
+    armT = setTimeout(disarm, 4000);
+    return false;
+  }
   async function run(btn) {
-    if (btn.classList.contains('busy')) return;
     const [cmd, flag] = btn.dataset.cmd.split(':');
-    btn.classList.add('busy');
-    const label = btn.querySelector('b').textContent;
-    toast(`${label}…`);
+    if (running.has(cmd)) return;
+    running.add(cmd); btn.classList.add('busy');
+    toast(`${btn.dataset.label}…`);
     try {
       const r = await send(cmd, cmd === 'limpieza' ? { ids: [...clean.sel] } : flag === 'forzar' ? { forzar: true } : {});
       if (cmd === 'limpieza') { clean = null; if (S?.disco && r.libre) { S.disco.libre = r.libre; store.set('last', S); } }
@@ -299,47 +345,57 @@
       toast(r.texto);
       if (cmd.startsWith('reinicia')) setTimeout(() => refresh(), 1500);
     } catch (e) { actResult = { [cmd]: { ok: false, texto: e.message } }; toast(e.message); }
+    running.delete(cmd);
     render();
   }
-  document.addEventListener('pointerdown', (e) => { const b = e.target.closest('.act'); if (b) { e.preventDefault(); startHold(b); } });
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => document.addEventListener(t, (e) => { const b = e.target.closest?.('.act'); cancelHold(b || $('.act.holding')); }, true));
-  document.addEventListener('keydown', (e) => { const b = document.activeElement?.closest?.('.act'); if (b && (e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); startHold(b); } });
-  document.addEventListener('keyup', (e) => { if (e.key === 'Enter' || e.key === ' ') cancelHold($('.act.holding')); });
-  document.addEventListener('contextmenu', (e) => { if (e.target.closest('.act')) e.preventDefault(); });
 
   document.addEventListener('click', (e) => {
-    if (e.target.closest('#refresh')) refresh(true);
-    const del = e.target.closest('[data-del]'); if (del) delRec(del);
-    if (e.target.closest('[data-act="clean"]')) openClean();
-    if (e.target.closest('[data-act="clean-close"]')) { clean = null; render(); }
-    const ci = e.target.closest('[data-clean]');
-    if (ci && clean?.sel) { const id = ci.dataset.clean; clean.sel.has(id) ? clean.sel.delete(id) : clean.sel.add(id); render(); }
-    if (e.target.closest('[data-act="paste"]')) pastePair();
-    if (e.target.closest('[data-act="unpair"]') && confirm('¿Desemparejar este dispositivo? Necesitarás el enlace del Mac para volver a usar el panel.')) {
+    const tg = e.target;
+    const nav = tg.closest('[data-sec]'); if (nav) { e.preventDefault(); goSec(nav.dataset.sec); return; }
+    const del = tg.closest('[data-del]'); if (del) { if (confirmed(del)) delRec(del); return; }
+    const cb = tg.closest('[data-cmd]'); if (cb) { if (!cb.hasAttribute('data-confirm') || confirmed(cb)) run(cb); return; }
+    disarm();
+    if (tg.closest('#refresh')) refresh(true);
+    if (tg.closest('#sideBtn')) toggleSide();
+    if (tg.closest('[data-act="clean"]')) openClean();
+    if (tg.closest('[data-act="clean-close"]')) { clean = null; render(); }
+    const ac = tg.closest('[data-accent]'); if (ac) setAccent(ac.dataset.accent);
+    if (tg.closest('[data-act="paste"]')) pastePair();
+    if (tg.closest('[data-act="unpair"]') && confirm('¿Desemparejar este dispositivo? Necesitarás el enlace del Mac para volver a usar el panel.')) {
       store.set('cfg', null); store.set('last', null); location.reload();
     }
   });
+  document.addEventListener('change', (e) => {
+    const c = e.target.closest?.('[data-clean]');
+    if (!c || !clean?.sel) return;
+    const id = c.dataset.clean;
+    c.checked ? clean.sel.add(id) : clean.sel.delete(id);
+    render(); $(`[data-clean="${id}"]`)?.focus();
+  });
+  // atajos de teclado de Mac
+  document.addEventListener('keydown', (e) => {
+    if (e.target.closest?.('input, textarea')) return;
+    const k = e.key.toLowerCase();
+    if (e.metaKey && e.ctrlKey && k === 's') { e.preventDefault(); toggleSide(); }
+    else if ((e.metaKey || e.ctrlKey) && k === 'r' && !e.shiftKey) { e.preventDefault(); refresh(true); }
+    else if ((e.metaKey || e.ctrlKey) && /^[1-5]$/.test(k)) { const x = SECS[+k - 1]; if (x && document.getElementById(x[0])) { e.preventDefault(); goSec(x[0]); } }
+    else if (k === 'escape') { if (document.querySelector('.armed')) disarm(); else if (clean) { clean = null; render(); } }
+  });
 
-  // ---------- borrar una grabación: un toque arma la papelera, el segundo la borra ----------
-  let delT = null;
+  // ---------- borrar una grabación (segundo clic en la papelera) ----------
   async function delRec(btn) {
     const rk = btn.dataset.del;
-    if (btn.classList.contains('busy')) return;
-    if (!btn.classList.contains('armed')) {
-      document.querySelectorAll('.del.armed').forEach((b) => b.classList.remove('armed'));
-      btn.classList.add('armed'); navigator.vibrate?.(8);
-      clearTimeout(delT); delT = setTimeout(() => btn.classList.remove('armed'), 4000);
-      return;
-    }
-    clearTimeout(delT);
-    btn.classList.remove('armed'); btn.classList.add('busy');
-    btn.closest('.rec').classList.add('going');
+    if (btn.classList.contains('busy') || running.has('del' + rk)) return;
+    running.add('del' + rk);
+    btn.classList.add('busy');
+    btn.closest('.row').classList.add('going');
     toast('Borrando…');
     try {
       const r = await send('borra_grabacion', { rk });
       toast(r.texto);
       if (r.ok && S?.grab?.ultimas) { S.grab.ultimas = S.grab.ultimas.filter((x) => String(x.rk) !== rk); store.set('last', S); }
     } catch (e) { toast(e.message); }
+    running.delete('del' + rk);
     render();
   }
 
@@ -377,7 +433,7 @@
     // mientras miras el panel, se pone al día cada 3 min (ntfy tiene un límite de mensajes diario)
     setInterval(() => { if (!document.hidden) refresh(); }, 180e3);
     document.addEventListener('visibilitychange', () => { if (!document.hidden && (!S || Date.now() / 1000 - S.ts > 60)) refresh(); });
-    setInterval(() => { const st = $('.stale'); if (st && S && !busy) st.lastChild.textContent = `Datos del Mac ${ago(S.ts)}`; }, 20e3);
+    setInterval(updateSub, 20e3);
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
