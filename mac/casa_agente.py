@@ -429,10 +429,10 @@ def limpieza(args):
             it.append({'id': 'tm', 'n': 'Copias locales de Time Machine', 'd': f'{len(sn)} instantáneas guardadas en este disco; tu copia externa no se toca', 'b': None, 'def': True})
         pr = _pruebas()
         if pr:
-            it.append({'id': 'pruebas', 'n': 'Grabaciones de las pruebas del IPTV', 'd': f'{len(pr)} vídeos de prueba en ~/DVR/prueba_grabaciones', 'b': sum(map(ocupa, pr)), 'def': False})
+            it.append({'id': 'pruebas', 'n': 'Vídeos de las pruebas del IPTV', 'd': f'{len(pr)} vídeos sueltos de las pruebas · no son los de la lista de grabaciones', 'b': sum(map(ocupa, pr)), 'def': False})
         uh = _uhf()
         if uh:
-            it.append({'id': 'uhf', 'n': 'Grabaciones antiguas de UHF', 'd': ', '.join(os.path.basename(u) for u in uh)[:120], 'b': sum(map(ocupa, uh)), 'def': False})
+            it.append({'id': 'uhf', 'n': 'Carpeta vieja de UHF Server', 'd': ('No salen en la lista de Plex: ' + ', '.join(os.path.basename(u) for u in uh))[:140], 'b': sum(map(ocupa, uh)), 'def': False})
         return {'items': it, 'libre': os.statvfs('/').f_bavail * os.statvfs('/').f_frsize}
     antes = os.statvfs('/'); antes = antes.f_bavail * antes.f_frsize
     hecho = []

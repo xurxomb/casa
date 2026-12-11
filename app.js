@@ -234,7 +234,7 @@
         <span class="box">${clean.sel.has(i.id) ? '✓' : ''}</span>
         <span class="ct"><b>${esc(i.n)}</b><small>${esc(i.d)}</small></span>
         <span class="cb">${i.no ? '' : esc(fmtB(i.b))}</span></button>`).join('');
-    const opt = clean.items.some((i) => !i.def && !i.no) ? '<p class="hint">Las grabaciones no vienen marcadas: márcalas solo si ya no las quieres.</p>' : '';
+    const opt = `<p class="hint">${clean.items.some((i) => !i.def && !i.no) ? 'Lo de las pruebas y UHF no viene marcado: márcalo solo si ya no lo quieres. ' : ''}Esto no toca las grabaciones de Plex: esas se borran una a una con la papelera de cada grabación.</p>`;
     return `<section class="card clean">${head}<div class="cl">${rows}</div>${opt}
       ${sel.length ? actBtn('limpieza', 'sparkle', total ? `Liberar ${fmtB(total)}` : 'Limpiar', 'Mantén pulsado · lo marcado se borra para siempre', 'danger') : '<p class="hint">Marca algo para limpiar.</p>'}</section>`;
   }
@@ -279,6 +279,7 @@
   let holdT = null;
   function startHold(btn) {
     if (btn.classList.contains('busy')) return;
+    clearTimeout(holdT);
     btn.style.setProperty('--hold', HOLD + 'ms');
     btn.classList.add('holding');
     navigator.vibrate?.(8);
@@ -286,6 +287,7 @@
   }
   function cancelHold(btn) { clearTimeout(holdT); btn?.classList.remove('holding'); }
   async function run(btn) {
+    if (btn.classList.contains('busy')) return;
     const [cmd, flag] = btn.dataset.cmd.split(':');
     btn.classList.add('busy');
     const label = btn.querySelector('b').textContent;
