@@ -162,197 +162,128 @@
   }
 
   // ---------- pintar ----------
-  let S = store.get('last'), busy = false, actResult = {}, feed = null;
+  let S = store.get('last'), busy = false, actResult = null, feed = null, animated = false;
   const running = new Set();   // órdenes enviadas que aún esperan respuesta (evita mandarlas dos veces)
-  const TABS = ['resumen', 'grabaciones', 'mantenimiento', 'avisos'];
-  let tab = TABS.includes(store.get('tab')) ? store.get('tab') : 'resumen';
-  let slide = 0;
-  const openG = store.get('grp', { servicios: true, proximas: true, avisos: true });
-
-  // apariencia: color de acento y fondo, a elección
-  const ACC = { verde: ['#8fd16a', 'Verde'], azul: ['#64b5ff', 'Azul'], morado: ['#c39bff', 'Morado'], rosa: ['#ff8fc7', 'Rosa'], naranja: ['#ffb25c', 'Naranja'], amarillo: ['#ffd84d', 'Amarillo'], blanco: ['#f2f2f2', 'Blanco'] };
-  const BGS = { salon: ['linear-gradient(180deg,#5e6253,#b9ab92)', 'Salón'], noche: ['linear-gradient(180deg,#121826,#2a2a36)', 'Noche'], bosque: ['linear-gradient(180deg,#1e3326,#57704a)', 'Bosque'], arena: ['linear-gradient(180deg,#8a7a66,#d2bf9f)', 'Arena'] };
-  function setLook(acc, bg) {
-    if (acc) { if (!ACC[acc]) acc = 'verde'; document.documentElement.style.setProperty('--accent', ACC[acc][0]); store.set('accent', acc); }
-    if (bg) { if (!BGS[bg]) bg = 'salon'; document.body.dataset.bg = bg; store.set('bg', bg); }
-    document.querySelectorAll('[data-accent]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.accent === store.get('accent'))));
-    document.querySelectorAll('[data-bg-go]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.bgGo === store.get('bg'))));
-  }
-  setLook(store.get('accent', 'verde'), store.get('bg', 'salon'));
-
-  // ---------- ilustraciones propias (sin fotos): paisaje para la portada y campo de fútbol para las tarjetas ----------
-  const TONES = {
-    ok: ['#f6b23c', '#e0702a', '#5a3b2a', '#ffe7a3', '#8a6431', '#4d3b20', '#211d0e'],
-    warn: ['#f5c75a', '#d0702c', '#4a2c1c', '#fff0b8', '#8b5a2b', '#55361c', '#24170c'],
-    bad: ['#e0574a', '#8a2430', '#2a0f16', '#ffc0a8', '#6a2a2a', '#3e1a1e', '#1a0b0e'],
-    rec: ['#2c4a8e', '#14204a', '#070b1c', '#dfe8ff', '#1d2b55', '#121a38', '#070a16'],
-    disk: ['#57a39b', '#24524f', '#0d1c1e', '#d8fff6', '#2c5b55', '#1a3936', '#0a1716'],
-  };
-  function heroArt(k) {
-    const [s1, s2, s3, sun, h1, h2, h3] = TONES[k];
-    const lights = k === 'rec' ? `<g opacity=".55"><path d="M870 40L640 500h80z" fill="url(#beam)"/><path d="M990 60L860 500h70z" fill="url(#beam)"/><circle cx="870" cy="40" r="9" fill="#fff"/><circle cx="990" cy="60" r="8" fill="#fff"/></g>` : '';
-    return `<svg viewBox="0 0 1200 500" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>
-      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${s3}"/><stop offset=".45" stop-color="${s2}"/><stop offset="1" stop-color="${s1}"/></linearGradient>
-      <radialGradient id="glow"><stop offset="0" stop-color="${sun}" stop-opacity=".95"/><stop offset=".25" stop-color="${sun}" stop-opacity=".5"/><stop offset="1" stop-color="${sun}" stop-opacity="0"/></radialGradient>
-      <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
-      <rect width="1200" height="500" fill="url(#sky)"/><circle cx="${k === 'rec' ? 930 : 860}" cy="${k === 'rec' ? 120 : 250}" r="330" fill="url(#glow)"/>${lights}
-      <path d="M0 330C160 280 300 300 430 270s300-70 470-10 220 40 300 20V500H0z" fill="${h1}" opacity=".85"/>
-      <path d="M0 390c140-40 260-20 400-50s330-50 480 0 250 30 320 10V500H0z" fill="${h2}"/>
-      <path d="M0 450c200-30 380-10 560-30s420 0 640-20V500H0z" fill="${h3}"/></svg>`;
-  }
-  const COMP = [[/champions/i, 'Champions', ['#2b3fa8', '#120e3a']], [/europa league/i, 'Europa League', ['#f0712c', '#3b1608']], [/hypermotion/i, 'LaLiga Hypermotion', ['#2bb3a0', '#0b3530']], [/laliga|la liga/i, 'LaLiga', ['#ef3b36', '#5a0f12']], [/prensa/i, 'Rueda de prensa', ['#5c6b7a', '#1c232b']], [/f1|fórmula/i, 'Fórmula 1', ['#e10600', '#1a1a1a']]];
+  const COMP = [[/champions/i, 'Champions'], [/europa league/i, 'Europa League'], [/hypermotion/i, 'LaLiga Hypermotion'], [/laliga|la liga/i, 'LaLiga'], [/prensa/i, 'Rueda de prensa'], [/f1|fórmula/i, 'Fórmula 1']];
   function parseRec(t = '') {
     const c = COMP.find(([re]) => re.test(t));
-    const h = [...t].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) % 360, 7);
-    const kind = /resumen/i.test(t) ? 'Resumen' : /directo/i.test(t) ? 'Directo' : /prensa/i.test(t) ? 'Previa' : 'Grabación';
+    const kind = /resumen/i.test(t) ? 'Resumen' : /directo/i.test(t) ? 'Directo' : /prensa/i.test(t) ? 'Previa' : '';
     let name = t.includes(':') ? t.split(':').slice(1).join(':') : t;
     name = name.replace(/\s*T\d\d\/\d\d.*$/, '').replace(/\s+-\s*$/, '').trim() || t;
-    const j = t.match(/jornada (\d+)/i);
-    return { comp: c ? c[1] : 'Plex', cols: c ? c[2] : [`hsl(${h} 45% 42%)`, `hsl(${(h + 40) % 360} 50% 14%)`], kind, name, j: j && j[1] };
+    return { comp: c ? c[1] : '', kind, name };
   }
-  const pitch = '<svg viewBox="0 0 200 250" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><circle cx="150" cy="40" r="120" fill="#fff" opacity=".1"/><g fill="none" stroke="#fff" stroke-opacity=".2" stroke-width="1.4"><rect x="18" y="14" width="164" height="222" rx="2"/><path d="M18 125h164"/><circle cx="100" cy="125" r="26"/><rect x="58" y="14" width="84" height="38"/><rect x="80" y="14" width="40" height="14"/><rect x="58" y="198" width="84" height="38"/><rect x="80" y="222" width="40" height="14"/></g></svg>';
+  const left = (t) => { const s = t - Date.now() / 1000; if (s <= 0) return 'ya'; const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`; };
 
-  function svcs(s) {
-    const disk = s.disco ? (s.disco.libre < 15e9 ? 'bad' : s.disco.libre < 40e9 ? 'warn' : 'ok') : 'ok';
-    return [
-      ['Plex', 'plex', ['#3a3a3a', '#111'], s.plex.ok ? 'ok' : 'bad', s.plex.ok ? `En marcha · ${s.plex.ms} ms` : `Caído · código ${s.plex.codigo}`],
-      ['Sintonizador', 'tuner', ['#4f8df7', '#1d3f9a'], !s.threadfin.ok ? 'bad' : s.threadfin.ocupado ? 'warn' : 'ok', !s.threadfin.ok ? 'Threadfin no responde' : s.threadfin.ocupado ? `En uso${s.threadfin.canal ? ' · ' + s.threadfin.canal : ''}` : 'Libre · Threadfin listo'],
-      ['IPTV', 'wave', ['#a46bf5', '#4b1fa0'], s.iptv.cortes_hoy >= 3 ? 'warn' : 'ok', s.iptv.cortes_hoy ? `${s.iptv.cortes_hoy} ${s.iptv.cortes_hoy === 1 ? 'corte' : 'cortes'} hoy · último ${s.iptv.ultimo_corte}` : 'Sin cortes hoy'],
-      ['AdGuard', 'shield', ['#6fcf7a', '#1f7a3a'], s.dns.ok ? 'ok' : 'bad', s.dns.ok ? `El DNS responde · ${s.dns.ms} ms` : 'Sin DNS'],
-      ['Disco', 'disk', ['#b8bcc4', '#5b616b'], disk, s.disco ? `${GB(s.disco.libre)} GB libres de ${GB(s.disco.total)} GB` : '–'],
-      ['Energía', 'bolt', ['#ffd34d', '#e08a00'], !s.energia.cargador || !s.energia.despierto ? 'warn' : 'ok', `${s.energia.bateria ?? '–'} % · ${s.energia.cargador ? 'con cargador' : 'sin cargador'}${s.energia.despierto ? '' : ' · se dormirá'}`],
-      ['Guía', 'guide', ['#ff6b5b', '#c0262b'], 'ok', s.guia.ultima ? `${day(Date.parse(s.guia.ultima.replace(' ', 'T')) / 1000)} ${s.guia.ultima.slice(11)} · ${Number(s.guia.programas || 0).toLocaleString('es-ES')} programas` : 'Sin registro'],
-      ['Mac', 'mac', ['#8d96a3', '#39414d'], 'ok', s.mac.arranque ? `Encendido ${up(s.mac.arranque)} · ${s.mac.ip || 'sin red'}` : '–'],
-    ];
+  // medidor de rayitas en arco
+  function gauge(pct, center, sm = false) {
+    const n = sm ? 34 : 46, R = 100, r = sm ? 84 : 82;
+    let t = '';
+    for (let i = 0; i < n; i++) {
+      const f = i / (n - 1), a = (-225 + 270 * f) * Math.PI / 180, on = pct > 0 && f <= pct + 1e-9;
+      t += `<line class="tk${on ? ' on' : ''}${on && f > .85 ? ' hot' : ''}" x1="${(110 + R * Math.cos(a)).toFixed(1)}" y1="${(110 + R * Math.sin(a)).toFixed(1)}" x2="${(110 + r * Math.cos(a)).toFixed(1)}" y2="${(110 + r * Math.sin(a)).toFixed(1)}"/>`;
+    }
+    return `<div class="gauge${sm ? ' sm' : ''}"><svg viewBox="0 0 220 190" aria-hidden="true">${t}</svg><div class="c">${center}</div></div>`;
   }
-  const stIco = { ok: ico('ok'), warn: ico('warn'), bad: ico('warn') };
-
-  function sidebarHtml(s, P, next) {
-    const grp = (id, title, n, body) => `<div class="grp ${openG[id] ? 'open' : ''}"><button data-grp="${id}" aria-expanded="${!!openG[id]}">${title} <small>(${n})</small>${ico('chev')}</button><ul>${body}</ul></div>`;
-    const item = (name, ic, cols, st, sub) => `<li class="it"><span class="ai" style="--a:${cols[0]};--b:${cols[1]}">${ico(ic)}</span><div><b>${esc(name)}</b><small class="${st}">${esc(sub)}${stIco[st] || ''}</small></div></li>`;
-    return grp('servicios', 'Servicios', 8, svcs(s).map((x) => item(...x)).join(''))
-      + (next.length ? grp('proximas', 'Próximas', next.length, next.map((r) => { const p = parseRec(r.t); return item(p.name, 'rec', p.cols, r.st === 'error' ? 'bad' : '', `${day(r.ini)} ${hm(r.ini)} · canal ${r.ch}${r.st === 'error' ? ' · choca con otra' : ''}`); }).join('')) : '')
-      + (P.length ? grp('avisos', 'Avisos', P.length, P.map(([k, x]) => item(k === 'bad' ? 'Falla' : 'Aviso', 'warn', k === 'bad' ? ['#ff6b5b', '#a8202a'] : ['#ffc25c', '#c27a00'], k, x)).join('')) : '');
-  }
+  const badge = (cls, txt) => `<span class="badge ${cls}"><i></i>${txt}</span>`;
+  // botón redondo de acción; los que reinician o borran piden un segundo toque
+  const rbtn = (cmd, ic, name, danger) => `<button class="rbtn${running.has(cmd.split(':')[0]) ? ' busy' : ''}" data-cmd="${cmd}" data-label="${esc(name)}"${danger ? ' data-confirm' : ''} aria-label="${esc(name)}" title="${esc(name)}">${ico(ic)}<span>Confirmar</span></button>`;
+  const tile = (cls, title, sub, btn, body) => `<article class="tile ${cls}"><div class="th"><h3>${title}${sub ? `<small>${sub}</small>` : ''}</h3>${btn || ''}</div>${body}</article>`;
 
   function render() {
     const app = $('#app');
     document.body.classList.toggle('unpaired', !cfg);
     if (!cfg) {
-      app.innerHTML = `<section class="glass pair">${ico('link')}<h2>Empareja este dispositivo</h2>
+      app.innerHTML = `<section class="tile pair">${ico('link')}<h2>Empareja este dispositivo</h2>
         <p>Escanea con la cámara el código que muestra el Mac, o copia allí el enlace y pégalo aquí. Solo hace falta una vez: la clave se queda en este dispositivo y nunca pasa por ningún servidor.</p>
-        <button class="btn white pair-btn" data-act="paste">${ico('link')}Pegar enlace</button>
-        <form class="pair-form" hidden><input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pega aquí el enlace"><button class="btn white">Emparejar</button></form></section>`;
+        <button class="pill lime pair-btn" data-act="paste">${ico('link')}Pegar enlace</button>
+        <form class="pair-form" hidden><input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pega aquí el enlace"><button class="pill lime">Emparejar</button></form></section>`;
       return;
     }
-    document.body.dataset.tab = tab;
-    document.querySelectorAll('[data-tab-go]').forEach((b) => { const on = b.dataset.tabGo === tab; b.setAttribute('aria-selected', String(on)); b.classList.toggle('on', on && b.classList.contains('ob')); });
-    if (!S) { app.innerHTML = '<div class="skel" style="height:330px"></div><div class="cards">' + '<div class="skel" style="aspect-ratio:4/5"></div>'.repeat(4) + '</div>'; updateSub(); return; }
+    if (!S) { app.innerHTML = `<div class="bento"><div class="skel w2"></div><div class="skel h2"></div><div class="skel h2"></div><div class="skel"></div><div class="skel"></div></div>`; updateSub(); return; }
+    if (!animated) { animated = true; app.classList.add('anim'); setTimeout(() => app.classList.remove('anim'), 1000); }
     const s = S, P = problems(s), bad = P.filter((x) => x[0] === 'bad').length;
+    const lvl = bad ? 'bad' : P.length ? 'warn' : 'ok';
     const now = (s.grab.proximas || []).filter((r) => r.st === 'inprogress');
     const next = (s.grab.proximas || []).filter((r) => r.st !== 'inprogress');
     const ult = s.grab.ultimas || [];
-    $('#macName').textContent = `Servidor de casa · ${s.mac.nombre || 'Mac'}`;
-    $('#sbBody').innerHTML = sidebarHtml(s, P, next);
-    $('#pip').className = `pip ${P.length ? 'on' : ''} ${bad ? '' : 'warn'}`;
-    $('#macPip').className = `pip on ${bad ? 'bad' : P.length ? 'warn' : 'ok'}`;
-    const body = tab === 'grabaciones' ? recsTab(now, next, ult) : tab === 'mantenimiento' ? toolsTab() : tab === 'avisos' ? avisosTab(P) : homeTab(s, P, bad, now, next, ult);
-    app.innerHTML = body;
-    updateSub(); scrollInd();
-  }
+    $('#macName').textContent = s.mac.nombre || 'Mac';
+    $('#macDot').className = `dot ${lvl === 'ok' ? '' : lvl}`;
 
-  // portada en diapositivas: estado · próxima grabación · disco
-  function homeTab(s, P, bad, now, next, ult) {
-    const slides = [];
-    const lvl = bad ? 'bad' : P.length ? 'warn' : 'ok';
-    const sv = svcs(s);
-    slides.push({ art: lvl, chips: sv.slice(0, 5).map(([n, , , st]) => `<span class="chip ${st}"><i></i>${n}</span>`).join('') + `<span class="chip">+${sv.length - 5}</span>`,
-      title: !P.length ? 'Todo en orden' : bad ? (bad > 1 ? `${bad} cosas fallan` : 'Algo falla') : (P.length > 1 ? `${P.length} avisos` : 'Un aviso'),
-      body: P.length ? `<ul>${P.map(([k, x]) => `<li class="${k}">${esc(x)}</li>`).join('')}</ul>` : `<p>Plex, Threadfin, IPTV, DNS y disco funcionan.${now.length ? ' Ahora mismo está grabando.' : ''} El Mac lleva ${s.mac.arranque ? up(s.mac.arranque) : '–'} encendido.</p>`,
-      acts: `<button class="btn white" data-act="refresh">${ico('restart')}Actualizar</button><button class="btn" data-tab-go="mantenimiento">Mantenimiento</button>` });
-    const nx = now[0] || next[0];
-    if (nx) {
-      const p = parseRec(nx.t), live = nx.st === 'inprogress';
-      slides.push({ art: 'rec', chips: `<span class="chip">${esc(p.comp)}</span><span class="chip">${esc(p.kind)}${p.j ? ' · Jornada ' + p.j : ''}</span><span class="chip">Canal ${esc(nx.ch)}</span>${live ? '<span class="chip bad"><i></i>Grabando</span>' : ''}`,
-        title: esc(p.name), body: `<p>${live ? `Grabando ahora hasta las ${hm(nx.fin)}.` : `${day(nx.ini)[0].toUpperCase() + day(nx.ini).slice(1)} a las ${hm(nx.ini)}${nx.fin ? ` · ${dur(nx.fin - nx.ini)}` : ''}.`}${next.length > 1 ? ` Hay ${next.length} programadas.` : ''}</p>`,
-        acts: `<button class="btn white" data-tab-go="grabaciones">${ico('rec')}Ver grabaciones</button>` });
-    }
+    const title = !P.length ? 'Todo en orden' : bad ? (bad > 1 ? `${bad} cosas fallan` : 'Algo falla') : (P.length > 1 ? `${P.length} avisos` : 'Un aviso');
+    const status = tile(`w2 status ${bad ? 'bad' : ''}`, 'Estado', '', badge(lvl, lvl === 'ok' ? 'Bien' : lvl === 'warn' ? 'Revisar' : 'Falla'),
+      `<h2>${title}</h2>${P.length ? `<ul>${P.map(([k, x]) => `<li class="${k}">${esc(x)}</li>`).join('')}</ul>` : `<p>Plex, Threadfin, IPTV, DNS y disco funcionan.${now.length ? ' Ahora mismo está grabando.' : ''}</p>`}
+      <div class="minis">
+        <div class="mini"><small>${ico('plex')}Plex</small><b>${s.plex.ok ? `${s.plex.ms}<span class="u">ms</span>` : '<span style="color:var(--bad)">caído</span>'}</b></div>
+        <div class="mini"><small>${ico('shield')}AdGuard</small><b>${s.dns.ok ? `${s.dns.ms}<span class="u">ms</span>` : '<span style="color:var(--bad)">caído</span>'}</b></div>
+        <div class="mini"><small>${ico('wave')}Cortes IPTV</small><b>${s.iptv.cortes_hoy}<span class="u">hoy</span></b></div>
+      </div>`);
+
+    let disk = '';
     if (s.disco) {
-      const pct = Math.round(100 * (1 - s.disco.libre / s.disco.total));
-      slides.push({ art: 'disk', chips: `<span class="chip ${s.disco.libre < 15e9 ? 'bad' : s.disco.libre < 40e9 ? 'warn' : ''}"><i></i>Disco</span><span class="chip">Grabaciones ${GB(s.disco.grabaciones || 0)} GB</span>`,
-        title: `${GB(s.disco.libre)} GB libres`, body: `<p>De ${GB(s.disco.total)} GB, usado al ${pct} %. Las cachés y los registros viejos se pueden borrar sin perder nada.</p><div class="meter"><b style="width:${pct}%"></b></div>`,
-        acts: `<button class="btn white" data-act="clean">${ico('sparkle')}Limpiar disco</button>` });
+      const used = 1 - s.disco.libre / s.disco.total, dl = s.disco.libre < 15e9 ? 'bad' : s.disco.libre < 40e9 ? 'warn' : 'ok';
+      disk = tile(`h2 disk ${dl === 'bad' ? 'bad' : ''}`, 'Disco', `de ${GB(s.disco.total)} GB`, `<button class="rbtn" data-act="clean" aria-label="Limpiar disco" title="Limpiar disco">${ico('sparkle')}</button>`,
+        `${badge(dl, dl === 'ok' ? 'Con espacio' : dl === 'warn' ? 'Se va llenando' : 'Casi lleno')}
+        ${gauge(used, `<b>${GB(s.disco.libre)}<span class="u">GB</span></b><small>libres</small>`)}
+        <div class="legend"><span><i></i>Usado ${Math.round(used * 100)} %</span><span><i class="d"></i>Grabaciones ${GB(s.disco.grabaciones || 0)} GB</span></div>
+        <button class="pill" data-act="clean">${ico('sparkle')}Limpiar disco</button>`);
     }
-    slide = (slide + slides.length) % slides.length;
-    const h = slides[slide];
-    return `<section class="hero"><div class="art">${heroArt(h.art)}</div><div class="chips">${h.chips}</div>
-        <h2>${h.title}</h2>${h.body}
-        <div class="hacts">${h.acts}<button class="rb" data-tab-go="avisos" aria-label="Avisos">${ico('more')}</button>
-          ${slides.length > 1 ? `<div class="hnav"><span class="dots">${slides.map((_, i) => `<i class="${i === slide ? 'on' : ''}"></i>`).join('')}</span><button class="rb" data-slide="-1" aria-label="Anterior">${ico('left')}</button><button class="rb" data-slide="1" aria-label="Siguiente">${ico('right')}</button></div>` : ''}</div></section>
-      ${ult.length || now.length ? `<section><div class="sh"><h3>Últimas grabaciones</h3><small>${ult.length}</small><button class="btn sm" data-tab-go="grabaciones">Ver todas</button></div><div class="cards row1">${now.map(liveCard).join('')}${ult.map(recCard).join('')}</div></section>` : ''}`;
+
+    const recRows = [
+      ...now.map((r) => `<div class="li"><div><b>${esc(parseRec(r.t).name)}</b><small>grabando · canal ${esc(r.ch)} · hasta ${hm(r.fin)}</small></div><div class="end"><span class="st bad">● EN DIRECTO</span></div></div>`),
+      ...ult.map((r) => { const p = parseRec(r.t); return `<div class="li"><div><b>${esc(p.name)}</b><small>${[p.comp, p.kind].filter(Boolean).join(' · ') || 'Plex'} · ${r.ini ? day(r.ini) : ''}${r.dur ? ` · ${dur(r.dur)}` : ''}</small>${r.fallo ? `<small class="why">${esc(r.fallo)}</small>` : ''}</div>
+        <div class="end"><span class="st ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : 'none'}">${r.ok === true ? 'BIEN' : r.ok === false ? 'FALLOS' : 'SIN REVISAR'}</span>${r.rk ? `<button class="rbtn" data-del="${esc(r.rk)}" data-confirm aria-label="Borrar de Plex y del disco" title="Borrar de Plex y del disco">${ico('trash')}<span>¿Borrar?</span></button>` : ''}</div></div>`; }),
+    ];
+    const recs = tile('h2 recs', 'Grabaciones', `${ult.length} hechas${now.length ? ' · 1 grabando' : ''}`, rbtn('revisa_grabaciones', 'scan', 'Revisar grabaciones ahora'),
+      recRows.length ? `<div class="list">${recRows.join('')}</div>` : `<p class="empty">${s.grab.vinculado ? 'Todavía no hay grabaciones.' : 'Vincula el revisor de grabaciones con Plex para verlas aquí.'}</p>`);
+
+    const plex = tile(s.plex.ok ? '' : 'bad', 'Plex', 'servidor de vídeo', rbtn('reinicia_plex', 'restart', 'Reiniciar Plex', true),
+      `${badge(s.plex.ok ? 'ok' : 'bad', s.plex.ok ? 'En marcha' : `Caído · ${s.plex.codigo}`)}<div class="big">${s.plex.ok ? `${s.plex.ms}<span class="u">ms</span>` : 'Caído'}</div><div class="sub">tiempo de respuesta</div>`);
+    const tf = s.threadfin;
+    const tuner = tile(tf.ok ? '' : 'bad', 'Sintonizador', 'Threadfin', rbtn('reinicia_threadfin', 'restart', 'Reiniciar Threadfin', true),
+      `${badge(!tf.ok ? 'bad' : tf.ocupado ? 'warn' : 'ok', !tf.ok ? 'No responde' : tf.ocupado ? 'Grabando o viendo' : 'Listo')}<div class="big">${!tf.ok ? 'Caído' : tf.ocupado ? 'En uso' : 'Libre'}</div><div class="sub">${tf.ocupado ? esc(tf.canal || 'Plex lo está usando') : '1 sintonizador'}</div>`);
+    const iptv = tile('', 'IPTV', 'la señal de los canales', rbtn('prueba_iptv', 'test', 'Probar el IPTV (10 s del canal 1)'),
+      `${badge(s.iptv.cortes_hoy >= 3 ? 'warn' : 'ok', s.iptv.cortes_hoy >= 3 ? 'Inestable' : 'Estable')}<div class="big">${s.iptv.cortes_hoy}<span class="u">${s.iptv.cortes_hoy === 1 ? 'corte' : 'cortes'}</span></div><div class="sub">${s.iptv.ultimo_corte ? `hoy · el último a las ${s.iptv.ultimo_corte}` : 'hoy, sin cortes'}</div>`);
+    const dns = tile(s.dns.ok ? '' : 'bad', 'AdGuard', 'el DNS de casa', '',
+      `${badge(s.dns.ok ? 'ok' : 'bad', s.dns.ok ? 'Responde' : 'Caído')}<div class="big">${s.dns.ok ? `${s.dns.ms}<span class="u">ms</span>` : 'Caído'}</div><div class="sub">${s.dns.ok ? 'bloqueando anuncios' : 'puede fallar internet'}</div>`);
+
+    const upc = [...now, ...next].slice(0, 2);
+    const nexts = tile('w2 next', 'Próximas grabaciones', `${next.length} programada${next.length === 1 ? '' : 's'}`, '',
+      upc.length ? `<div class="nexts">${upc.map((r) => { const p = parseRec(r.t), live = r.st === 'inprogress', frac = live ? Math.min(1, (Date.now() / 1000 - r.ini) / Math.max(1, r.fin - r.ini)) : Math.max(.03, 1 - (r.ini - Date.now() / 1000) / (7 * 86400));
+        return `<div class="nx"><div class="meter"><b style="width:${Math.round(frac * 100)}%"></b></div><div class="row"><span class="when">${live ? `hasta ${hm(r.fin)}` : `en ${left(r.ini)}`}</span><span class="tag ${live ? 'live' : r.st === 'error' ? 'live' : ''}">${live ? '● GRABANDO' : r.st === 'error' ? 'CHOCA CON OTRA' : `CANAL ${esc(r.ch)}`}</span></div><b>${esc(p.name)}</b><small>${[p.comp, p.kind].filter(Boolean).join(' · ')}${live ? '' : ` · ${day(r.ini)} ${hm(r.ini)}`}</small></div>`; }).join('')}</div>`
+        : '<p class="empty">No hay nada programado.</p>');
+
+    const en = s.energia;
+    const energy = tile(!en.cargador || !en.despierto ? 'warn' : '', 'Energía', en.cargador ? 'con cargador' : 'sin cargador', '',
+      `${gauge((en.bateria ?? 0) / 100, `<b>${en.bateria ?? '–'}<span class="u">%</span></b><small>${en.despierto ? 'no se duerme' : 'se dormirá'}</small>`, true)}`);
+    const guide = tile('', 'Guía', 'programación de canales', '',
+      `${badge('ok', s.guia.ultima ? day(Date.parse(s.guia.ultima.replace(' ', 'T')) / 1000) : 'sin datos')}<div class="big">${s.guia.ultima ? esc(s.guia.ultima.slice(11)) : '–'}</div><div class="sub">${Number(s.guia.programas || 0).toLocaleString('es-ES')} programas</div>`);
+    const mac = tile('', 'Mac', esc(s.mac.ip || 'sin red'), '',
+      `${badge('ok', `carga ${String(s.mac.carga).replace('.', ',')}`)}<div class="big">${s.mac.arranque ? up(s.mac.arranque).replace(/(\d+) (d|h|min)/g, '$1<span class="u">$2</span> ') : '–'}</div><div class="sub">encendido sin parar</div>`);
+
+    app.innerHTML = `
+      ${actResult ? `<div class="note ${actResult.ok ? 'ok' : 'bad'}"><span>${esc(actResult.texto)}</span>${actResult.ocupado ? `<button class="pill" data-cmd="reinicia_plex:forzar" data-label="Reiniciar Plex igualmente" data-confirm>Reiniciar igualmente</button>` : ''}<button class="x" data-act="note-close" aria-label="Cerrar">✕</button></div>` : ''}
+      ${clean ? cleanHtml() : ''}
+      <section class="bento">${status}${disk}${recs}${plex}${tuner}${iptv}${dns}${nexts}${energy}${guide}${mac}</section>
+      ${cfg.v ? `<section class="tile w4 feed"><div class="th"><h3>Avisos de vigilancia<small>últimas 12 h</small></h3></div><div class="list" id="feed">${feedHtml()}</div></section>` : ''}`;
+    updateSub();
   }
-  function liveCard(r) {
-    const p = parseRec(r.t);
-    return `<article class="card" style="--a:${p.cols[0]};--b:${p.cols[1]}"><div class="art">${pitch}</div><span class="chip bad"><span class="live-dot"></span>Grabando</span>
-      <h4>${esc(p.name)}</h4><p>Canal ${esc(r.ch)} · hasta las ${hm(r.fin)}</p></article>`;
-  }
-  function nextCard(r) {
-    const p = parseRec(r.t);
-    return `<article class="card" style="--a:${p.cols[0]};--b:${p.cols[1]}"><div class="art">${pitch}</div><span class="chip">${esc(p.comp)}</span>
-      <h4>${esc(p.name)}</h4><p>${day(r.ini)} ${hm(r.ini)} · canal ${esc(r.ch)}${r.st === 'error' ? ' · <span class="why">choca con otra</span>' : ''}</p></article>`;
-  }
-  function recCard(r) {
-    const p = parseRec(r.t);
-    const st = r.ok === true ? 'Revisada: bien' : r.ok === false ? 'Con fallos' : 'Sin revisar';
-    return `<article class="card" style="--a:${p.cols[0]};--b:${p.cols[1]}"><div class="art">${pitch}</div>
-      <span class="chip ${r.ok === false ? 'bad' : r.ok ? '' : 'warn'}"><i></i>${esc(p.comp)}</span>
-      <button class="rb sm" data-open aria-label="Detalles" title="Detalles">${ico('expand')}</button>
-      <div class="more"><dl><dt>Grabación</dt><dd>${esc(r.t)}</dd><dt>Cuándo</dt><dd>${r.ini ? `${day(r.ini)} a las ${hm(r.ini)}` : '–'}${r.dur ? ` · ${dur(r.dur)}` : ''}</dd><dt>Estado</dt><dd>${st}${r.visto ? ' · vista' : ''}</dd>${r.fallo ? `<dt>Fallo</dt><dd>${esc(r.fallo)}</dd>` : ''}</dl></div>
-      <h4>${esc(p.name)}</h4><p>${esc(p.kind)}${p.j ? ` · J${p.j}` : ''} · ${r.ini ? day(r.ini) : ''}${r.dur ? ` · ${dur(r.dur)}` : ''}${r.fallo ? `<br><span class="why">${esc(r.fallo)}</span>` : `<br>${st}`}</p>
-      ${r.rk ? `<button class="fab" data-del="${esc(r.rk)}" data-confirm aria-label="Borrar de Plex y del disco" title="Borrar de Plex y del disco">${ico('trash')}<span>¿Borrar?</span></button>` : ''}</article>`;
-  }
-  function recsTab(now, next, ult) {
-    const sec = (t, n, cards) => `<section><div class="sh"><h3>${t}</h3><small>${n}</small></div><div class="cards">${cards}</div></section>`;
-    const out = (now.length ? sec('Grabando ahora', now.length, now.map(liveCard).join('')) : '')
-      + (next.length ? sec('Próximas', next.length, next.map(nextCard).join('')) : '')
-      + (ult.length ? sec('Últimas', ult.length, ult.map(recCard).join('')) : '');
-    return out || `<section class="glass"><p class="empty">${S.grab.vinculado ? 'No hay grabaciones programadas ni hechas.' : 'Vincula el revisor de grabaciones con Plex para ver aquí las programadas.'}</p></section>`;
-  }
-  function toolsTab() {
-    const tool = (cmd, ic, cols, name, sub, label, danger) => `<article class="glass tool"><span class="ai" style="--a:${cols[0]};--b:${cols[1]}">${ico(ic)}</span><div><b>${name}</b><small>${sub}</small></div>${tbtn(cmd, name, label, danger)}</article>`;
-    return `<section><div class="sh"><h3>Mantenimiento</h3><small>lo que reinicia pide confirmar con un segundo toque</small></div>
-      <div class="tools">
-        ${tool('reinicia_threadfin', 'restart', ['#4f8df7', '#1d3f9a'], 'Reiniciar Threadfin', 'Si los canales no cargan o se repiten', 'Reiniciar', true)}
-        ${tool('reinicia_plex', 'plex', ['#3a3a3a', '#111'], 'Reiniciar Plex', 'Si Plex no responde. No lo hace si está grabando', 'Reiniciar', true)}
-        ${tool('prueba_iptv', 'test', ['#a46bf5', '#4b1fa0'], 'Probar el IPTV', '10 s del canal 1: velocidad de la señal', 'Probar')}
-        ${tool('revisa_grabaciones', 'scan', ['#6fcf7a', '#1f7a3a'], 'Revisar grabaciones', 'Analiza ya las que falten', 'Revisar')}
-      </div>
-      ${Object.entries(actResult).map(([, r]) => `<div class="glass note ${r.ok ? 'ok' : 'bad'}"><span>${esc(r.texto)}</span>${r.ocupado ? tbtn('reinicia_plex:forzar', 'Reiniciar Plex igualmente', 'Reiniciar igualmente', true) : ''}</div>`).join('')}</section>
-      <section>${clean ? cleanHtml() : `<div class="glass tool" style="min-height:0"><span class="ai" style="--a:#b8bcc4;--b:#5b616b">${ico('sparkle')}</span><div><b>Limpiar disco</b><small>Cachés, registros viejos y archivos de pruebas. Primero mira cuánto ocupa cada cosa; no borra nada hasta que confirmes.</small></div><button class="btn white" data-act="clean">${ico('sparkle')}Mirar qué se puede borrar</button></div>`}</section>`;
-  }
-  function avisosTab(P) {
-    return `<section><div class="sh"><h3>Ahora</h3><small>${P.length || 'nada'}</small></div><div class="glass list">${P.length ? P.map(([k, x]) => `<div class="li"><span class="ai" style="--a:${k === 'bad' ? '#ff6b5b' : '#ffc25c'};--b:${k === 'bad' ? '#a8202a' : '#c27a00'};width:34px;height:34px;border-radius:9px">${ico('warn')}</span><div><b>${esc(x)}</b></div><span></span></div>`).join('') : '<p class="empty">Todo en orden: no hay nada que avisar.</p>'}</div></section>
-      ${cfg.v ? `<section><div class="sh"><h3>Vigilancia</h3><small>últimas 12 h</small></div><div class="glass list" id="feed">${feedHtml()}</div></section>` : ''}`;
-  }
-  // botón de acción; los que reinician o borran piden un segundo toque para confirmar
-  const tbtn = (cmd, name, label, danger) => `<button class="btn ${danger ? '' : 'white'}${running.has(cmd.split(':')[0]) ? ' busy' : ''}" data-cmd="${cmd}" data-label="${esc(name)}"${danger ? ' data-confirm' : ''}>${label}</button>`;
 
   // ---------- limpiar el disco ----------
   let clean = null;   // null · {loading} · {items, sel:Set} · {error}
   const fmtB = (b) => (b == null ? '' : b >= 1e9 ? `${(b / 1e9).toFixed(1).replace('.', ',')} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : b > 0 ? '<1 MB' : 'vacío');
   function cleanHtml() {
-    const head = `<div class="ch"><b>Limpiar disco</b><button class="rb sm" data-act="clean-close" aria-label="Cerrar" title="Cerrar (Esc)">${ico('x')}</button></div>`;
-    if (clean.loading) return `<div class="glass clean">${head}<p class="empty"><span class="spinner"></span>&nbsp; Mirando qué se puede borrar…</p></div>`;
-    if (clean.error) return `<div class="glass clean">${head}<p class="empty">${esc(clean.error)}</p></div>`;
+    const head = `<div class="th"><h3>Limpiar disco<small>marca lo que quieras borrar</small></h3><button class="rbtn" data-act="clean-close" aria-label="Cerrar" title="Cerrar (Esc)">${ico('x')}</button></div>`;
+    if (clean.loading) return `<section class="tile clean" style="min-height:0">${head}<p class="empty"><span class="spinner"></span>Mirando qué se puede borrar…</p></section>`;
+    if (clean.error) return `<section class="tile clean" style="min-height:0">${head}<p class="empty">${esc(clean.error)}</p></section>`;
     const sel = clean.items.filter((i) => clean.sel.has(i.id));
     const total = sel.reduce((a, i) => a + (i.b || 0), 0);
     const rows = clean.items.map((i) => `<label class="ck ${i.no ? 'no' : ''}"><input type="checkbox" data-clean="${esc(i.id)}" ${clean.sel.has(i.id) ? 'checked' : ''} ${i.no ? 'disabled' : ''}><div><b>${esc(i.n)}</b><small>${esc(i.d)}</small></div><span class="sz">${i.no ? '' : esc(fmtB(i.b))}</span></label>`).join('');
     const hint = `${clean.items.some((i) => !i.def && !i.no) ? 'Lo de las pruebas y UHF no viene marcado: márcalo solo si ya no lo quieres. ' : ''}Esto no toca las grabaciones de Plex: esas se borran una a una con su papelera.`;
-    return `<div class="glass clean">${head}${rows}<div class="cf"><small>${hint}</small>${sel.length ? tbtn('limpieza', 'Limpiar disco', total ? `Liberar ${fmtB(total)}` : 'Limpiar', true) : '<button class="btn" disabled>Liberar</button>'}</div></div>`;
+    return `<section class="tile clean" style="min-height:0">${head}<div>${rows}</div><div class="cf"><small>${hint}</small>${sel.length ? `<button class="pill lime${running.has('limpieza') ? ' busy' : ''}" data-cmd="limpieza" data-label="Limpiar disco" data-confirm>${total ? `Liberar ${fmtB(total)}` : 'Limpiar'}</button>` : '<button class="pill" disabled>Liberar</button>'}</div></section>`;
   }
   async function openClean() {
     if (!cfg || clean?.loading) return;
-    clean = { loading: true }; setTab('mantenimiento');
+    clean = { loading: true }; render(); scrollTo({ top: 0, behavior: 'smooth' });
     try {
       const r = await send('limpieza', {});
       clean = { items: r.items, sel: new Set(r.items.filter((i) => i.def && !i.no).map((i) => i.id)) };
@@ -363,48 +294,11 @@
   function feedHtml() {
     if (feed === null) return '<p class="empty">Cargando…</p>';
     if (!feed.length) return '<p class="empty">Sin avisos: nada que contar.</p>';
-    return feed.slice(0, 12).map((e) => `<div class="li"><time>${hm(e.time)}</time><div><b>${esc(e.title || 'Aviso')}</b><p>${esc((e.message || '').slice(0, 300))}</p></div><span></span></div>`).join('');
-  }
-
-  // ---------- pestañas, desplazamiento y ventanas emergentes ----------
-  function setTab(t) {
-    if (!TABS.includes(t)) return;
-    const changed = t !== tab;
-    tab = t; store.set('tab', t); render();
-    if (changed) { $('#scroller').scrollTop = 0; scrollTo(0, 0); const a = $('#app'); a.classList.remove('fade'); void a.offsetWidth; a.classList.add('fade'); }
+    return feed.slice(0, 12).map((e) => `<div class="li"><time>${hm(e.time)}</time><div><b>${esc(e.title || 'Aviso')}</b><p>${esc((e.message || '').slice(0, 300))}</p></div></div>`).join('');
   }
   function updateSub() {
-    const txt = busy ? 'Preguntando al Mac…' : S ? `Datos del Mac ${ago(S.ts)}` : 'Sin datos todavía';
-    $('#stamp span').textContent = txt;
-    $('#mSub').textContent = S ? `${S.mac.nombre || 'Mac'} · ${txt.toLowerCase()}` : txt;
-  }
-  function scrollInd() {
-    const sc = $('#scroller'), ind = $('.sind'), th = $('#thumb');
-    const h = ind.clientHeight - 8, ratio = sc.clientHeight / sc.scrollHeight;
-    ind.classList.toggle('none', ratio >= 1);
-    const th_h = Math.max(36, h * Math.min(1, ratio));
-    th.style.height = th_h + 'px';
-    th.style.top = 4 + (h - th_h) * (sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight)) + 'px';
-  }
-  $('#scroller').addEventListener('scroll', scrollInd, { passive: true });
-  addEventListener('resize', () => { scrollInd(); closePop(); });
-
-  function closePop() { $('#pop').hidden = true; }
-  function openPop(kind, from) {
-    const p = $('#pop');
-    if (!p.hidden && p.dataset.kind === kind) return closePop();
-    p.dataset.kind = kind;
-    if (kind === 'look') p.innerHTML = `<h5>Color de acento</h5><div class="sw">${Object.entries(ACC).map(([k, [c, n]]) => `<button data-accent="${k}" style="--c:${c}" aria-label="${n}" title="${n}"></button>`).join('')}</div>
-      <h5>Fondo</h5><div class="sw bgs">${Object.entries(BGS).map(([k, [c, n]]) => `<button data-bg-go="${k}" style="--c:${c}" aria-label="${n}" title="${n}"></button>`).join('')}</div>`;
-    if (kind === 'help') p.innerHTML = `<h5>Atajos de teclado</h5><dl><dt>⌘R</dt><dd>Actualizar</dd><dt>⌘1–4</dt><dd>Cambiar de pestaña</dd><dt>← →</dt><dd>Diapositivas de la portada</dd><dt>Esc</dt><dd>Cancelar o cerrar</dd></dl>
-      <h5 style="margin-top:14px">Seguridad</h5><p>Las órdenes viajan cifradas de punta a punta entre el Mac y este dispositivo. Lo que borra o reinicia pide un segundo toque.</p>`;
-    if (kind === 'menu') p.innerHTML = `<button class="mi" data-act="refresh">${ico('restart')}Actualizar ahora</button><button class="mi" data-act="clean">${ico('sparkle')}Limpiar disco</button><button class="mi danger" data-act="unpair">${ico('link')}Desemparejar este dispositivo</button>`;
-    setLook();
-    p.hidden = false;
-    const r = from.getBoundingClientRect(), pw = p.offsetWidth, ph = p.offsetHeight;
-    const right = from.closest('.orn');
-    p.style.left = Math.min(innerWidth - pw - 12, right ? r.right + 12 : r.left) + 'px';
-    p.style.top = Math.max(12, Math.min(innerHeight - ph - 12, right ? r.top + r.height / 2 - ph / 2 : r.bottom + 10)) + 'px';
+    const s = S && problems(S);
+    $('#sub').innerHTML = busy ? 'Preguntando al Mac…' : S ? `Servidor de casa · <b>${s.length ? (s.length === 1 ? '1 aviso' : `${s.length} avisos`) : 'todo en orden'}</b> · datos ${ago(S.ts)}` : 'Servidor de casa';
   }
 
   // ---------- refrescar ----------
@@ -429,15 +323,12 @@
 
   // ---------- acciones: lo que reinicia o borra pide un segundo toque ----------
   let armT = null;
-  function disarm() {
-    clearTimeout(armT);
-    document.querySelectorAll('.armed').forEach((b) => { b.classList.remove('armed'); if (b.dataset.orig) { b.innerHTML = b.dataset.orig; delete b.dataset.orig; } });
-  }
+  function disarm() { clearTimeout(armT); document.querySelectorAll('.armed').forEach((b) => { b.classList.remove('armed'); if (b.dataset.orig) { b.innerHTML = b.dataset.orig; delete b.dataset.orig; } }); }
   function confirmed(btn) {
     if (btn.classList.contains('armed')) { disarm(); return true; }
     disarm();
     btn.classList.add('armed');
-    if (btn.classList.contains('btn')) { btn.dataset.orig = btn.innerHTML; btn.textContent = 'Toca otra vez para confirmar'; }
+    if (btn.classList.contains('pill')) { btn.dataset.orig = btn.innerHTML; btn.textContent = 'Toca otra vez para confirmar'; }
     navigator.vibrate?.(8);
     armT = setTimeout(disarm, 4000);
     return false;
@@ -450,10 +341,10 @@
     try {
       const r = await send(cmd, cmd === 'limpieza' ? { ids: [...clean.sel] } : flag === 'forzar' ? { forzar: true } : {});
       if (cmd === 'limpieza') { clean = null; if (S?.disco && r.libre) { S.disco.libre = r.libre; store.set('last', S); } }
-      actResult = { [cmd]: r };
+      actResult = r;
       toast(r.texto);
       if (cmd.startsWith('reinicia')) setTimeout(() => refresh(), 1500);
-    } catch (e) { actResult = { [cmd]: { ok: false, texto: e.message } }; toast(e.message); }
+    } catch (e) { actResult = { ok: false, texto: e.message }; toast(e.message); }
     running.delete(cmd);
     render();
   }
@@ -463,17 +354,10 @@
     const del = tg.closest('[data-del]'); if (del) { if (confirmed(del)) delRec(del); return; }
     const cb = tg.closest('[data-cmd]'); if (cb) { if (!cb.hasAttribute('data-confirm') || confirmed(cb)) run(cb); return; }
     disarm();
-    if (!tg.closest('#pop') && !tg.closest('[data-pop]')) closePop();
-    const pp = tg.closest('[data-pop]'); if (pp) { openPop(pp.dataset.pop, pp); return; }
-    const tb = tg.closest('[data-tab-go]'); if (tb) { closePop(); setTab(tb.dataset.tabGo); return; }
-    const g = tg.closest('[data-grp]'); if (g) { openG[g.dataset.grp] = !openG[g.dataset.grp]; store.set('grp', openG); render(); return; }
-    const sl = tg.closest('[data-slide]'); if (sl) { slide += +sl.dataset.slide; render(); return; }
-    const op = tg.closest('[data-open]'); if (op) { op.closest('.card').classList.toggle('open'); return; }
-    if (tg.closest('#refresh') || tg.closest('[data-act="refresh"]')) { closePop(); refresh(true); }
-    if (tg.closest('[data-act="clean"]')) { closePop(); openClean(); }
+    if (tg.closest('#refresh')) refresh(true);
+    if (tg.closest('[data-act="clean"]')) openClean();
     if (tg.closest('[data-act="clean-close"]')) { clean = null; render(); }
-    const ac = tg.closest('[data-accent]'); if (ac) setLook(ac.dataset.accent);
-    const bg = tg.closest('[data-bg-go]'); if (bg) setLook(null, bg.dataset.bgGo);
+    if (tg.closest('[data-act="note-close"]')) { actResult = null; render(); }
     if (tg.closest('[data-act="paste"]')) pastePair();
     if (tg.closest('[data-act="unpair"]') && confirm('¿Desemparejar este dispositivo? Necesitarás el enlace del Mac para volver a usar el panel.')) {
       store.set('cfg', null); store.set('last', null); location.reload();
@@ -486,14 +370,11 @@
     c.checked ? clean.sel.add(id) : clean.sel.delete(id);
     render(); $(`[data-clean="${id}"]`)?.focus();
   });
-  // atajos de teclado
   document.addEventListener('keydown', (e) => {
     if (e.target.closest?.('input, textarea')) return;
     const k = e.key.toLowerCase();
     if ((e.metaKey || e.ctrlKey) && k === 'r' && !e.shiftKey) { e.preventDefault(); refresh(true); }
-    else if ((e.metaKey || e.ctrlKey) && /^[1-4]$/.test(k)) { e.preventDefault(); setTab(TABS[+k - 1]); }
-    else if (tab === 'resumen' && (k === 'arrowleft' || k === 'arrowright') && !e.metaKey) { slide += k === 'arrowleft' ? -1 : 1; render(); }
-    else if (k === 'escape') { if (!$('#pop').hidden) closePop(); else if (document.querySelector('.armed')) disarm(); else if (document.querySelector('.card.open')) document.querySelectorAll('.card.open').forEach((c) => c.classList.remove('open')); else if (clean) { clean = null; render(); } }
+    else if (k === 'escape') { if (document.querySelector('.armed')) disarm(); else if (clean) { clean = null; render(); } }
   });
 
   // ---------- borrar una grabación (segundo toque en la papelera) ----------
@@ -502,7 +383,7 @@
     if (btn.classList.contains('busy') || running.has('del' + rk)) return;
     running.add('del' + rk);
     btn.classList.add('busy');
-    btn.closest('.card')?.classList.add('going');
+    btn.closest('.li')?.classList.add('going');
     toast('Borrando…');
     try {
       const r = await send('borra_grabacion', { rk });
