@@ -161,6 +161,23 @@
     return p;
   }
 
+
+  // ---------- escudos: los partidos de MiFU (mismo dominio) ----------
+  let MF = null;
+  const norm = (x = '') => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  async function loadMF() {
+    if (MF && Date.now() - MF.at < 6 * 3600e3) return;
+    try { const d = await (await fetch('https://xurxomb.github.io/mifut/data/matches.json', { cache: 'no-cache' })).json(); MF = { at: Date.now(), teams: d.teams, matches: d.matches }; render(); } catch { /* sin escudos */ }
+  }
+  function matchFor(r) {
+    if (!MF || !r.ini) return null;
+    const t = norm(r.t), hit = (id) => { const x = MF.teams[id] || {}; return [x.n, x.s].some((n) => n && norm(n).split(/\s+/).some((w) => w.length > 3 && t.includes(w))); };
+    const m = MF.matches.find((m) => Math.abs(Date.parse(m.d) / 1000 - r.ini) < 5400 && (hit(m.h) || hit(m.a)));
+    return m ? { d: m.d, h: MF.teams[m.h], a: MF.teams[m.a] } : null;
+  }
+  const when = (ini) => { const d = new Date(ini * 1000), t = new Date(), dd = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5);
+    return dd === 0 ? 'hoy' : dd === 1 ? 'mañana' : d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' }); };
+
   // ---------- pintar ----------
   let S = store.get('last'), CH = store.get('canales'), busy = false, actResult = null, feed = null, animated = false;
   const running = new Set();   // órdenes enviadas que aún esperan respuesta (evita mandarlas dos veces)
@@ -258,10 +275,13 @@
     const row = nx && CH?.filas?.find((f) => String(f.ch) === String(nx.ch));
     const hechas = row ? [...row.s].filter((c) => 'onxl'.includes(c)).length : 0, okp = row && hechas ? Math.round(100 * [...row.s].filter((c) => c === 'o').length / hechas) : null;
     const chLvl = !row || !row.u ? '' : row.u === 'o' ? 'ok' : row.u === 'l' ? 'warn' : 'bad';
+    const vs = nx && matchFor(nx), pr = nx && parseRec(nx.t);
+    const side = (t, cls) => `<div class="vs-t ${cls}">${t?.l ? `<img class="crest-cu" src="https://a.espncdn.com/combiner/i?img=${t.l}&w=160&h=160&scale=crop&cquality=80" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'crest-cu mono',textContent:'${esc((t.a || '?').slice(0, 3))}'}))">` : ''}<b>${esc(t?.s || t?.n || '')}</b></div>`;
     const nextCh = !nx ? tile('w2', 'Canal del próximo partido', 'nada programado', '', '<p class="empty">Cuando programes una grabación, aquí verás si su canal está emitiendo bien.</p>')
-      : tile(`w2 chnext ${chLvl === 'bad' ? 'bad' : ''}`, 'Canal del próximo partido', esc(parseRec(nx.t).name), rbtn('comprueba_canales', 'scan', 'Comprobar los canales ahora'),
+      : tile(`w2 chnext ${chLvl === 'bad' ? 'bad' : ''}`, 'Canal del próximo partido', vs ? `${esc(pr.comp || '')}${pr.comp ? ' · ' : ''}${esc(when(nx.ini))}` : esc(pr.name), rbtn('comprueba_canales', 'scan', 'Comprobar los canales ahora'),
         `${badge(chLvl || 'warn', !row || !row.u ? 'Sin comprobar todavía' : row.u === 'o' ? 'Está emitiendo' : row.u === 'l' ? 'Emite, pero lento' : 'No emite: da el relleno')}
-        <div class="big">${esc(String(nx.ch))}<span class="u">canal</span></div>
+        ${vs ? `<div class="vs">${side(vs.h, 'h')}<div class="vs-m"><span>${esc(hm(Date.parse(vs.d) / 1000))}</span><em>canal ${esc(String(nx.ch))}</em></div>${side(vs.a, 'a')}</div>`
+          : `<div class="big">${esc(String(nx.ch))}<span class="u">canal</span></div>`}
         <div class="sub">${row ? `${esc(row.g === 'Próximas grabaciones' ? (row.nom || row.v) : `${row.g} ${row.v}`)}${okp != null ? ` · ${okp} % bien en 24 h` : ''}${row.u === 'o' || row.u === 'l' ? ` · ${String(row.m).replace('.', ',')} Mbit/s` : ''}` : 'El Mac lo vigilará en cuanto falten menos de 24 h'}</div>
         ${row ? `<div class="strip mini-strip">${[...row.s].map((c) => `<i class="c-${c === '.' ? 'e' : c}"></i>`).join('')}</div>` : ''}`);
 
@@ -339,6 +359,7 @@
   async function refresh(manual = false) {
     if (!cfg || busy) return;
     busy = true; $('#refresh').classList.add('spin'); updateSub();
+    loadMF();
     try {
       S = await send('estado'); store.set('last', S);
       if (manual) toast('Actualizado');
