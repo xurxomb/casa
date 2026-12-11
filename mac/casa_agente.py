@@ -204,7 +204,7 @@ def grabaciones():
     t = plex_token()
     if not t:
         for k, v in sorted(rev.items(), key=lambda kv: kv[1].get('cuando', ''), reverse=True)[:5]:
-            g['ultimas'].append({'t': v.get('titulo', '')[:70], 'ok': not v['resultado'].get('fallos'), 'fallo': '; '.join(v['resultado'].get('fallos') or [])[:140]})
+            g['ultimas'].append({'t': v.get('titulo', ''), 'ok': not v['resultado'].get('fallos'), 'fallo': '; '.join(v['resultado'].get('fallos') or [])[:400]})
         return g
     g['vinculado'] = True
     try:
@@ -212,7 +212,7 @@ def grabaciones():
         for sub in subs:
             for op in sub.get('MediaGrabOperation', []):
                 md = op.get('Metadata', {}); me = (md.get('Media') or [{}])[0]
-                g['proximas'].append({'t': (md.get('grandparentTitle') or md.get('title') or '')[:70], 'ini': me.get('beginsAt'), 'fin': me.get('endsAt'),
+                g['proximas'].append({'t': (md.get('grandparentTitle') or md.get('title') or ''), 'ini': me.get('beginsAt'), 'fin': me.get('endsAt'),
                                       'ch': me.get('channelVcn') or me.get('channelIdentifier'), 'st': op.get('status')})
         g['proximas'].sort(key=lambda x: x['ini'] or 0)
         g['proximas'] = g['proximas'][:5]
@@ -222,9 +222,9 @@ def grabaciones():
             for it in plex(f"/library/sections/{d['key']}/all?type=4&sort=addedAt:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=5", t)['MediaContainer'].get('Metadata', []):
                 md = (it.get('Media') or [{}])[0]
                 m = re.match(r'^(✅|⚠️) Grabación (?:revisada|con fallos): ?(.*)$', it.get('summary') or '', re.M)
-                g['ultimas'].append({'rk': it.get('ratingKey'), 't': (it.get('grandparentTitle') or '')[:70], 'ini': int(md.get('mediaGrabBeginsAt') or it.get('addedAt') or 0),
+                g['ultimas'].append({'rk': it.get('ratingKey'), 't': (it.get('grandparentTitle') or ''), 'ini': int(md.get('mediaGrabBeginsAt') or it.get('addedAt') or 0),
                                      'dur': round((it.get('duration') or 0) / 1000), 'ok': (m.group(1) == '✅') if m else None,
-                                     'fallo': (m.group(2)[:140] if m and m.group(1) != '✅' else ''), 'visto': bool(it.get('viewCount'))})
+                                     'fallo': (m.group(2)[:400] if m and m.group(1) != '✅' else ''), 'visto': bool(it.get('viewCount'))})
         g['ultimas'] = sorted(g['ultimas'], key=lambda x: x['ini'], reverse=True)[:5]
     except Exception as e:
         g['error'] = str(e)[:80]
@@ -324,7 +324,7 @@ def borra_grabacion(args):
         return {'texto': 'Se está grabando todavía', 'ok': False}
     files = [p.get('file') for m in it.get('Media') or [] for p in m.get('Part') or [] if p.get('file')]
     size = sum(os.path.getsize(f) for f in files if os.path.exists(f))
-    titulo = (it.get('grandparentTitle') or it.get('title') or '')[:70]
+    titulo = (it.get('grandparentTitle') or it.get('title') or '')
     plex(f'/library/metadata/{rk}', t, 'DELETE')
     fuera = espera(lambda: not any(os.path.exists(f) for f in files), 10)
     log(f'grabación borrada: {rk} · {titulo}')
@@ -439,7 +439,7 @@ def limpieza(args):
             it.append({'id': 'pruebas', 'n': 'Vídeos de las pruebas del IPTV', 'd': f'{len(pr)} vídeos sueltos de las pruebas · no son los de la lista de grabaciones', 'b': sum(map(ocupa, pr)), 'def': False})
         uh = _uhf()
         if uh:
-            it.append({'id': 'uhf', 'n': 'Carpeta vieja de UHF Server', 'd': ('No salen en la lista de Plex: ' + ', '.join(os.path.basename(u) for u in uh))[:140], 'b': sum(map(ocupa, uh)), 'def': False})
+            it.append({'id': 'uhf', 'n': 'Carpeta vieja de UHF Server', 'd': ('No salen en la lista de Plex: ' + ', '.join(os.path.basename(u) for u in uh)), 'b': sum(map(ocupa, uh)), 'def': False})
         return {'items': it, 'libre': os.statvfs('/').f_bavail * os.statvfs('/').f_frsize}
     antes = os.statvfs('/'); antes = antes.f_bavail * antes.f_frsize
     hecho = []
@@ -496,6 +496,42 @@ def _urls():
             if m:
                 out[m.group(1)] = lines[i + 1]
     return out
+
+
+def _xepg():
+    """canales activos de Threadfin: número → (id del stream, nombre)"""
+    try:
+        d = json.load(open(os.path.join(HOME, '.threadfin/xepg.json')))
+    except Exception:
+        return {}
+    out = {}
+    for c in d.values():
+        m = re.search(r'/(\d+)(?:\.\w+)?$', c.get('url', ''))
+        if c.get('x-active') and m:
+            out[str(c.get('x-channelID'))] = (m.group(1), re.sub(r'^ES:\s*', '', c.get('x-name', '')).strip())
+    return out
+
+
+def _vigilados():
+    """los fijos + el canal de cada grabación de las próximas 24 h (o en marcha)"""
+    lista = list(VIGILADOS)
+    t = plex_token()
+    if not t:
+        return lista
+    xe = _xepg()
+    try:
+        for sub in plex('/media/subscriptions?includeGrabs=1', t)['MediaContainer'].get('MediaSubscription', []):
+            for op in sub.get('MediaGrabOperation', []):
+                me = ((op.get('Metadata') or {}).get('Media') or [{}])[0]
+                ini = me.get('beginsAt') or 0
+                num = str(me.get('channelVcn') or '')
+                if num in xe and (op.get('status') == 'inprogress' or -3600 < ini - time.time() < 24 * 3600):
+                    sid = xe[num][0]
+                    if all(v[2] != sid for v in lista):
+                        lista.append(('Próximas grabaciones', f'Canal {num}', sid))
+    except Exception:
+        pass
+    return lista
 
 
 def _hist():
@@ -568,12 +604,13 @@ def comprueba_canales(args=None):
         h = _hist()
         ahora = int(time.time())
         if _ocupado_por_plex():
-            h['muestras'] += [[ahora, sid, 's', 0] for _, _, sid in VIGILADOS]
+            h['muestras'] += [[ahora, sid, 's', 0] for _, _, sid in _vigilados()]
             _guarda_hist(h)
             return {**canales(), 'texto': 'El sintonizador está en uso: no compruebo para no cortar nada', 'ok': False}
         urls = _urls()
         relleno = set(h.get('relleno', []))
-        for _, _, sid in VIGILADOS:
+        lista = _vigilados()
+        for _, _, sid in lista:
             if sid not in urls:
                 continue
             st, mbps, _, huella = _sonda(urls[sid], relleno)
@@ -584,7 +621,7 @@ def comprueba_canales(args=None):
         h['relleno'] = sorted(relleno)[-10:]
         _guarda_hist(h)
         bien = sum(1 for m in h['muestras'] if m[0] >= ahora and m[2] == 'o')
-        return {**canales(), 'texto': f'Canales comprobados: {bien} de {len(VIGILADOS)} van bien', 'ok': True}
+        return {**canales(), 'texto': f'Canales comprobados: {bien} de {len(lista)} van bien', 'ok': True}
     finally:
         _vig_lock.release()
 
@@ -595,7 +632,8 @@ def canales(args=None):
     fin = int(time.time()) // PASO * PASO + PASO
     ini = fin - 96 * PASO
     filas = []
-    for g, v, sid in VIGILADOS:
+    num = {sid: (n, nombre) for n, (sid, nombre) in _xepg().items()}
+    for g, v, sid in _vigilados():
         tira = ['.'] * 96
         ult = None
         for t, s_, st, mbps in h['muestras']:
@@ -607,7 +645,8 @@ def canales(args=None):
                 tira[i] = st
             if not ult or t >= ult[0]:
                 ult = (t, st, mbps)
-        filas.append({'g': g, 'v': v, 's': ''.join(tira), 'u': ult[1] if ult else None, 'm': ult[2] if ult else None, 't': ult[0] if ult else None})
+        filas.append({'g': g, 'v': v, 's': ''.join(tira), 'u': ult[1] if ult else None, 'm': ult[2] if ult else None, 't': ult[0] if ult else None,
+                      'ch': num.get(sid, (None,))[0], 'nom': num.get(sid, (None, None))[1]})
     return {'ini': ini, 'paso': PASO, 'filas': filas}
 
 

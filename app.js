@@ -235,7 +235,8 @@
         <div class="end"><span class="st ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : 'none'}">${r.ok === true ? 'BIEN' : r.ok === false ? 'FALLOS' : 'SIN REVISAR'}</span>${r.rk ? `<button class="rbtn" data-del="${esc(r.rk)}" data-confirm aria-label="Borrar de Plex y del disco" title="Borrar de Plex y del disco">${ico('trash')}<span>¿Borrar?</span></button>` : ''}</div></div>`; }),
     ];
     const recs = tile('h2 recs', 'Grabaciones', `${ult.length} hechas${now.length ? ' · 1 grabando' : ''}`, rbtn('revisa_grabaciones', 'scan', 'Revisar grabaciones ahora'),
-      recRows.length ? `<div class="list">${recRows.join('')}</div>` : `<p class="empty">${s.grab.vinculado ? 'Todavía no hay grabaciones.' : 'Vincula el revisor de grabaciones con Plex para verlas aquí.'}</p>`);
+      recRows.length ? `<div class="list">${recRows.join('')}</div>
+        <div class="rfoot"><span><b class="okc">${ult.filter((r) => r.ok === true).length}</b> bien</span><span><b class="badc">${ult.filter((r) => r.ok === false).length}</b> con fallos</span><span><b>${ult.filter((r) => r.ok == null).length}</b> sin revisar</span><span><b>${GB(s.disco?.grabaciones || 0)}</b> GB en disco</span></div>` : `<p class="empty">${s.grab.vinculado ? 'Todavía no hay grabaciones.' : 'Vincula el revisor de grabaciones con Plex para verlas aquí.'}</p>`);
 
     const plex = tile(s.plex.ok ? '' : 'bad', 'Plex', 'servidor de vídeo', rbtn('reinicia_plex', 'restart', 'Reiniciar Plex', true),
       `${badge(s.plex.ok ? 'ok' : 'bad', s.plex.ok ? 'En marcha' : `Caído · ${s.plex.codigo}`)}<div class="big">${s.plex.ok ? `${s.plex.ms}<span class="u">ms</span>` : 'Caído'}</div><div class="sub">tiempo de respuesta</div>`);
@@ -253,6 +254,17 @@
         return `<div class="nx"><div class="meter"><b style="width:${Math.round(frac * 100)}%"></b></div><div class="row"><span class="when">${live ? `hasta ${hm(r.fin)}` : `en ${left(r.ini)}`}</span><span class="tag ${live ? 'live' : r.st === 'error' ? 'live' : ''}">${live ? '● GRABANDO' : r.st === 'error' ? 'CHOCA CON OTRA' : `CANAL ${esc(r.ch)}`}</span></div><b>${esc(p.name)}</b><small>${[p.comp, p.kind].filter(Boolean).join(' · ')}${live ? '' : ` · ${day(r.ini)} ${hm(r.ini)}`}</small></div>`; }).join('')}</div>`
         : '<p class="empty">No hay nada programado.</p>');
 
+    const nx = now[0] || next[0];
+    const row = nx && CH?.filas?.find((f) => String(f.ch) === String(nx.ch));
+    const hechas = row ? [...row.s].filter((c) => 'onxl'.includes(c)).length : 0, okp = row && hechas ? Math.round(100 * [...row.s].filter((c) => c === 'o').length / hechas) : null;
+    const chLvl = !row || !row.u ? '' : row.u === 'o' ? 'ok' : row.u === 'l' ? 'warn' : 'bad';
+    const nextCh = !nx ? tile('', 'Canal del próximo partido', 'nada programado', '', '<p class="empty">Cuando programes una grabación, aquí verás si su canal está emitiendo bien.</p>')
+      : tile(`chnext ${chLvl === 'bad' ? 'bad' : ''}`, 'Canal del próximo partido', esc(parseRec(nx.t).name), rbtn('comprueba_canales', 'scan', 'Comprobar los canales ahora'),
+        `${badge(chLvl || 'warn', !row || !row.u ? 'Sin comprobar todavía' : row.u === 'o' ? 'Está emitiendo' : row.u === 'l' ? 'Emite, pero lento' : 'No emite: da el relleno')}
+        <div class="big">${esc(String(nx.ch))}<span class="u">canal</span></div>
+        <div class="sub">${row ? `${esc(row.g === 'Próximas grabaciones' ? (row.nom || row.v) : `${row.g} ${row.v}`)}${okp != null ? ` · ${okp} % bien en 24 h` : ''}${row.u === 'o' || row.u === 'l' ? ` · ${String(row.m).replace('.', ',')} Mbit/s` : ''}` : 'El Mac lo vigilará en cuanto falten menos de 24 h'}</div>
+        ${row ? `<div class="strip mini-strip">${[...row.s].map((c) => `<i class="c-${c === '.' ? 'e' : c}"></i>`).join('')}</div>` : ''}`);
+
     const en = s.energia;
     const energy = tile(!en.cargador || !en.despierto ? 'warn' : '', 'Energía', en.cargador ? 'con cargador' : 'sin cargador', '',
       `${gauge((en.bateria ?? 0) / 100, `<b>${en.bateria ?? '–'}<span class="u">%</span></b><small>${en.despierto ? 'no se duerme' : 'se dormirá'}</small>`, true)}`);
@@ -264,7 +276,7 @@
     app.innerHTML = `
       ${actResult ? `<div class="note ${actResult.ok ? 'ok' : 'bad'}"><span>${esc(actResult.texto)}</span>${actResult.ocupado ? `<button class="pill" data-cmd="reinicia_plex:forzar" data-label="Reiniciar Plex igualmente" data-confirm>Reiniciar igualmente</button>` : ''}<button class="x" data-act="note-close" aria-label="Cerrar">✕</button></div>` : ''}
       ${clean ? cleanHtml() : ''}
-      <section class="bento">${status}${disk}${recs}${plex}${tuner}${chanTile()}${iptv}${dns}${nexts}${energy}${guide}${mac}</section>
+      <section class="bento">${status}${disk}${recs}${plex}${tuner}${chanTile()}${iptv}${dns}${nexts}${energy}${guide}${mac}${nextCh}</section>
       ${cfg.v ? `<section class="tile w4 feed"><div class="th"><h3>Avisos de vigilancia<small>últimas 12 h</small></h3></div><div class="list" id="feed">${feedHtml()}</div></section>` : ''}`;
     updateSub();
   }
@@ -316,7 +328,7 @@
   function feedHtml() {
     if (feed === null) return '<p class="empty">Cargando…</p>';
     if (!feed.length) return '<p class="empty">Sin avisos: nada que contar.</p>';
-    return feed.slice(0, 12).map((e) => `<div class="li"><time>${hm(e.time)}</time><div><b>${esc(e.title || 'Aviso')}</b><p>${esc((e.message || '').slice(0, 300))}</p></div></div>`).join('');
+    return feed.slice(0, 12).map((e) => `<div class="li"><time>${hm(e.time)}</time><div><b>${esc(e.title || 'Aviso')}</b><p>${esc((e.message || ''))}</p></div></div>`).join('');
   }
   function updateSub() {
     const s = S && problems(S);
