@@ -258,8 +258,8 @@
     const row = nx && CH?.filas?.find((f) => String(f.ch) === String(nx.ch));
     const hechas = row ? [...row.s].filter((c) => 'onxl'.includes(c)).length : 0, okp = row && hechas ? Math.round(100 * [...row.s].filter((c) => c === 'o').length / hechas) : null;
     const chLvl = !row || !row.u ? '' : row.u === 'o' ? 'ok' : row.u === 'l' ? 'warn' : 'bad';
-    const nextCh = !nx ? tile('', 'Canal del próximo partido', 'nada programado', '', '<p class="empty">Cuando programes una grabación, aquí verás si su canal está emitiendo bien.</p>')
-      : tile(`chnext ${chLvl === 'bad' ? 'bad' : ''}`, 'Canal del próximo partido', esc(parseRec(nx.t).name), rbtn('comprueba_canales', 'scan', 'Comprobar los canales ahora'),
+    const nextCh = !nx ? tile('w2', 'Canal del próximo partido', 'nada programado', '', '<p class="empty">Cuando programes una grabación, aquí verás si su canal está emitiendo bien.</p>')
+      : tile(`w2 chnext ${chLvl === 'bad' ? 'bad' : ''}`, 'Canal del próximo partido', esc(parseRec(nx.t).name), rbtn('comprueba_canales', 'scan', 'Comprobar los canales ahora'),
         `${badge(chLvl || 'warn', !row || !row.u ? 'Sin comprobar todavía' : row.u === 'o' ? 'Está emitiendo' : row.u === 'l' ? 'Emite, pero lento' : 'No emite: da el relleno')}
         <div class="big">${esc(String(nx.ch))}<span class="u">canal</span></div>
         <div class="sub">${row ? `${esc(row.g === 'Próximas grabaciones' ? (row.nom || row.v) : `${row.g} ${row.v}`)}${okp != null ? ` · ${okp} % bien en 24 h` : ''}${row.u === 'o' || row.u === 'l' ? ` · ${String(row.m).replace('.', ',')} Mbit/s` : ''}` : 'El Mac lo vigilará en cuanto falten menos de 24 h'}</div>
@@ -276,7 +276,7 @@
     app.innerHTML = `
       ${actResult ? `<div class="note ${actResult.ok ? 'ok' : 'bad'}"><span>${esc(actResult.texto)}</span>${actResult.ocupado ? `<button class="pill" data-cmd="reinicia_plex:forzar" data-label="Reiniciar Plex igualmente" data-confirm>Reiniciar igualmente</button>` : ''}<button class="x" data-act="note-close" aria-label="Cerrar">✕</button></div>` : ''}
       ${clean ? cleanHtml() : ''}
-      <section class="bento">${status}${disk}${recs}${plex}${tuner}${chanTile()}${iptv}${dns}${nexts}${energy}${guide}${mac}${nextCh}</section>
+      <section class="bento">${status}${disk}${recs}${plex}${tuner}${chanTile()}${nexts}${nextCh}<div class="row5">${energy}${iptv}${dns}${guide}${mac}</div></section>
       ${cfg.v ? `<section class="tile w4 feed"><div class="th"><h3>Avisos de vigilancia<small>últimas 12 h</small></h3></div><div class="list" id="feed">${feedHtml()}</div></section>` : ''}`;
     updateSub();
   }

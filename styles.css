@@ -287,3 +287,12 @@ body.unpaired .tools, body.unpaired .link { display: none; }
 .rfoot { margin-top: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--t2); font-size: 12.5px; }
 .rfoot b { display: block; color: var(--t1); font: 500 24px/1.1 var(--mono); }
 .rfoot b.okc { color: var(--ok); } .rfoot b.badc { color: var(--bad); }
+/* fila de cinco cuadrados pequeños: energía, IPTV, AdGuard, guía y Mac */
+.row5 { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: inherit; }
+.chnext .mini-strip { height: 30px; }
+@media (max-width: 1080px) { .row5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) {
+  .row5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .row5 > .tile:last-child { grid-column: 1 / -1; }
+  .tile.chnext { grid-column: 1 / -1; }
+}
