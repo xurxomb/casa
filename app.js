@@ -77,7 +77,7 @@
   }
 
   // ---------- órdenes al Mac ----------
-  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3 };
+  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3 };
   const seen = new Set();
   async function send(cmd, args = {}) {
     const id = crypto.randomUUID();
@@ -125,6 +125,7 @@
     mac: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M1.5 19.5h21"/>',
     restart: '<path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/>',
     trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.9 12.2a1.5 1.5 0 0 0 1.5 1.3h6.2a1.5 1.5 0 0 0 1.5-1.3L17.5 7M10 11v6M14 11v6"/>',
+    sparkle: '<path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6zM18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
     scan: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M7 12h10"/>',
     test: '<path d="M5 19l4-9 4 6 3-4 3 7"/><circle cx="17.5" cy="5.5" r="2"/>',
     rec: '<rect x="2.5" y="5.5" width="14" height="13" rx="3"/><path d="M16.5 10.5l5-3v9l-5-3"/>',
@@ -191,11 +192,12 @@
         ${t('tuner', !s.threadfin.ok ? 'bad' : s.threadfin.ocupado ? 'warn' : '', 'Sintonizador', !s.threadfin.ok ? 'Caído' : s.threadfin.ocupado ? '<span class="live-dot"></span>En uso' : 'Libre', !s.threadfin.ok ? 'Threadfin no responde' : s.threadfin.ocupado ? esc(s.threadfin.canal || 'Plex lo está usando') : 'Threadfin listo · 1 sintonizador')}
         ${t('wave', s.iptv.cortes_hoy >= 3 ? 'warn' : '', 'IPTV', `${s.iptv.cortes_hoy}<small>${s.iptv.cortes_hoy === 1 ? 'corte' : 'cortes'}</small>`, s.iptv.ultimo_corte ? `hoy · el último a las ${s.iptv.ultimo_corte}` : 'sin cortes hoy')}
         ${t('shield', s.dns.ok ? '' : 'bad', 'AdGuard', s.dns.ok ? `${s.dns.ms}<small>ms</small>` : 'Caído', s.dns.ok ? 'el DNS de casa responde' : 'sin DNS: puede fallar internet')}
-        ${s.disco ? t('disk', s.disco.libre < 15e9 ? 'bad' : s.disco.libre < 40e9 ? 'warn' : '', 'Disco', `${GB(s.disco.libre)}<small>GB libres</small>`, `de ${GB(s.disco.total)} GB · grabaciones ${GB(s.disco.grabaciones || 0)} GB`, `<div class="bar"><b style="width:${usedPct}%"></b></div>`) : ''}
+        ${s.disco ? t('disk', s.disco.libre < 15e9 ? 'bad' : s.disco.libre < 40e9 ? 'warn' : '', 'Disco', `${GB(s.disco.libre)}<small>GB libres</small>`, `de ${GB(s.disco.total)} GB · grabaciones ${GB(s.disco.grabaciones || 0)} GB`, `<div class="bar"><b style="width:${usedPct}%"></b></div><button class="tile-btn" data-act="clean">${ico('sparkle')}Limpiar</button>`) : ''}
         ${t('bolt', !s.energia.cargador || !s.energia.despierto ? 'warn' : '', 'Energía', `${s.energia.bateria ?? '–'}<small>%</small>`, `${s.energia.cargador ? 'con cargador' : 'sin cargador'} · ${s.energia.despierto ? 'no se duerme' : 'se dormirá'}`)}
         ${t('guide', '', 'Guía', s.guia.ultima ? esc(s.guia.ultima.slice(11)) : '–', s.guia.ultima ? `${day(Date.parse(s.guia.ultima.replace(' ', 'T')) / 1000)} · ${Number(s.guia.programas || 0).toLocaleString('es-ES')} programas` : 'sin registro')}
         ${t('mac', '', 'Mac', s.mac.arranque ? up(s.mac.arranque) : '–', `encendido · carga ${String(s.mac.carga).replace('.', ',')} · ${esc(s.mac.ip || 'sin red')}`)}
       </section>
+      ${cleanHtml()}
       <section class="card">
         <h2>${ico('rec')}Grabaciones</h2>
         <div class="recs">
@@ -218,6 +220,34 @@
       ${cfg.v ? `<section class="card"><h2>${ico('bell')}Avisos de vigilancia<span class="count">últimas 12 h</span></h2><div class="feed">${feedHtml()}</div></section>` : ''}`;
   }
   const actBtn = (cmd, ic, b, small, cls = '') => `<button class="act ${cls}" data-cmd="${cmd}"><span class="fill"></span>${ico(ic)}<div><b>${b}</b><small>${small}</small></div></button>`;
+  // ---------- limpiar el disco ----------
+  let clean = null;   // null · {loading} · {items, sel:Set} · {error}
+  const fmtB = (b) => (b == null ? '' : b >= 1e9 ? `${(b / 1e9).toFixed(1).replace('.', ',')} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : b > 0 ? '<1 MB' : 'vacío');
+  function cleanHtml() {
+    if (!clean) return '';
+    const head = `<h2>${ico('sparkle')}Limpiar disco<button class="x" data-act="clean-close" aria-label="Cerrar">✕</button></h2>`;
+    if (clean.loading) return `<section class="card clean">${head}<p class="empty">Mirando qué se puede borrar…</p></section>`;
+    if (clean.error) return `<section class="card clean">${head}<p class="empty">${esc(clean.error)}</p></section>`;
+    const sel = clean.items.filter((i) => clean.sel.has(i.id));
+    const total = sel.reduce((a, i) => a + (i.b || 0), 0);
+    const rows = clean.items.map((i) => `<button class="ci ${clean.sel.has(i.id) ? 'on' : ''} ${i.no ? 'no' : ''} ${i.def ? '' : 'opt'}" data-clean="${esc(i.id)}" ${i.no ? 'disabled' : ''}>
+        <span class="box">${clean.sel.has(i.id) ? '✓' : ''}</span>
+        <span class="ct"><b>${esc(i.n)}</b><small>${esc(i.d)}</small></span>
+        <span class="cb">${i.no ? '' : esc(fmtB(i.b))}</span></button>`).join('');
+    const opt = clean.items.some((i) => !i.def && !i.no) ? '<p class="hint">Las grabaciones no vienen marcadas: márcalas solo si ya no las quieres.</p>' : '';
+    return `<section class="card clean">${head}<div class="cl">${rows}</div>${opt}
+      ${sel.length ? actBtn('limpieza', 'sparkle', total ? `Liberar ${fmtB(total)}` : 'Limpiar', 'Mantén pulsado · lo marcado se borra para siempre', 'danger') : '<p class="hint">Marca algo para limpiar.</p>'}</section>`;
+  }
+  async function openClean() {
+    clean = { loading: true }; render();
+    $('.clean')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    try {
+      const r = await send('limpieza', {});
+      clean = { items: r.items, sel: new Set(r.items.filter((i) => i.def && !i.no).map((i) => i.id)) };
+    } catch (e) { clean = { error: e.message }; }
+    render();
+  }
+
   function feedHtml() {
     if (feed === null) return '<p class="empty">Cargando…</p>';
     if (!feed.length) return '<p class="empty">Sin avisos: nada que contar.</p>';
@@ -261,7 +291,8 @@
     const label = btn.querySelector('b').textContent;
     toast(`${label}…`);
     try {
-      const r = await send(cmd, flag === 'forzar' ? { forzar: true } : {});
+      const r = await send(cmd, cmd === 'limpieza' ? { ids: [...clean.sel] } : flag === 'forzar' ? { forzar: true } : {});
+      if (cmd === 'limpieza') { clean = null; if (S?.disco && r.libre) { S.disco.libre = r.libre; store.set('last', S); } }
       actResult = { [cmd]: r };
       toast(r.texto);
       if (cmd.startsWith('reinicia')) setTimeout(() => refresh(), 1500);
@@ -277,6 +308,10 @@
   document.addEventListener('click', (e) => {
     if (e.target.closest('#refresh')) refresh(true);
     const del = e.target.closest('[data-del]'); if (del) delRec(del);
+    if (e.target.closest('[data-act="clean"]')) openClean();
+    if (e.target.closest('[data-act="clean-close"]')) { clean = null; render(); }
+    const ci = e.target.closest('[data-clean]');
+    if (ci && clean?.sel) { const id = ci.dataset.clean; clean.sel.has(id) ? clean.sel.delete(id) : clean.sel.add(id); render(); }
     if (e.target.closest('[data-act="paste"]')) pastePair();
     if (e.target.closest('[data-act="unpair"]') && confirm('¿Desemparejar este dispositivo? Necesitarás el enlace del Mac para volver a usar el panel.')) {
       store.set('cfg', null); store.set('last', null); location.reload();

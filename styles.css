@@ -186,3 +186,24 @@ body.alert .aurora i:nth-child(1) { background: radial-gradient(circle, #ff5d5d,
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); transition: .35s var(--spring); max-width: calc(100vw - 32px); text-align: center; border-radius: 20px; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 @property --p { syntax: '<number>'; inherits: false; initial-value: 0; }
+
+/* limpiar el disco */
+.tile-btn { justify-self: start; display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 7px 12px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--glass-2); color: var(--text); font: 700 13px var(--cond); text-transform: uppercase; letter-spacing: .04em; cursor: pointer; }
+.tile-btn svg { width: 15px; height: 15px; color: var(--accent); }
+.tile-btn:hover { background: rgba(255, 255, 255, .1); }
+.clean h2 .x { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 15px; cursor: pointer; padding: 2px 6px; }
+.cl { display: grid; gap: 8px; margin-bottom: 12px; }
+.ci { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; text-align: left; padding: 11px 12px; border-radius: 16px; border: 1px solid var(--line); background: rgba(255, 255, 255, .035); color: var(--text); font: inherit; cursor: pointer; transition: border-color .2s, background .2s; }
+.ci .box { width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid var(--line-2); display: grid; place-items: center; font-size: 13px; font-weight: 700; color: #08090a; transition: background .2s, border-color .2s; }
+.ci.on { border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.ci.on .box { background: var(--accent); border-color: var(--accent); }
+.ci.opt.on { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 7%, transparent); }
+.ci.opt.on .box { background: var(--warn); border-color: var(--warn); }
+.ci.no { opacity: .5; cursor: default; }
+.ci .ct { min-width: 0; }
+.ci b { display: block; font-weight: 600; font-size: 14px; }
+.ci small { display: block; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ci .cb { font: 700 16px var(--cond); color: var(--muted); white-space: nowrap; }
+.ci.on .cb { color: var(--text); }
+.clean .hint { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; }
+.clean .act { width: 100%; }

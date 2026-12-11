@@ -327,7 +327,140 @@ def borra_grabacion(args):
     return {'texto': f'Borrada: {titulo} · {gb} GB liberados' if size >= 1e8 else f'Borrada: {titulo}', 'ok': True}
 
 
-ORDENES = {'borra_grabacion': borra_grabacion, 'estado': lambda a: estado(), 'reinicia_threadfin': reinicia_threadfin, 'reinicia_plex': reinicia_plex,
+# ---------------- limpieza del disco ----------------
+CACHES = os.path.join(HOME, 'Library/Caches')
+LOGS = [os.path.join(HOME, 'Library/Logs'), os.path.join(HOME, 'Library/Application Support/Plex Media Server/Logs')]
+PRUEBAS = os.path.join(HOME, 'DVR/prueba_grabaciones')
+UHF = os.path.join(HOME, 'UHF Recordings')
+TRASH = os.path.join(HOME, '.Trash')
+
+
+def ocupa(path):
+    """Bytes en disco de un archivo o carpeta (sin seguir enlaces; lo que no se puede leer, no cuenta)."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return 0
+    if not os.path.isdir(path) or os.path.islink(path):
+        return st.st_blocks * 512
+    n = 0
+    for raiz, dirs, files in os.walk(path, onerror=lambda e: None):
+        for f in files:
+            try:
+                n += os.lstat(os.path.join(raiz, f)).st_blocks * 512
+            except OSError:
+                pass
+    return n
+
+
+def quita(path):
+    try:
+        if os.path.isdir(path) and not os.path.islink(path):
+            import shutil
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            os.remove(path)
+    except OSError:
+        pass
+
+
+def _caches():
+    # las de Apple y Safari se dejan: macOS las gestiona y algunas están protegidas
+    try:
+        return [os.path.join(CACHES, n) for n in os.listdir(CACHES) if not n.startswith(('com.apple.', '.')) and 'safari' not in n.lower()]
+    except OSError:
+        return []
+
+
+def _logs_viejos():
+    lim = time.time() - 14 * 86400
+    out = []
+    for d in LOGS:
+        for raiz, _, files in os.walk(d, onerror=lambda e: None):
+            for f in files:
+                p = os.path.join(raiz, f)
+                try:
+                    if os.lstat(p).st_mtime < lim:
+                        out.append(p)
+                except OSError:
+                    pass
+    return out
+
+
+def _pruebas():
+    try:
+        return [os.path.join(PRUEBAS, n) for n in os.listdir(PRUEBAS) if n.endswith('.ts')]
+    except OSError:
+        return []
+
+
+def _uhf():
+    try:
+        return [os.path.join(UHF, n) for n in os.listdir(UHF) if not n.startswith('.')]
+    except OSError:
+        return []
+
+
+def _papelera():
+    try:
+        return [os.path.join(TRASH, n) for n in os.listdir(TRASH) if n != '.DS_Store']
+    except OSError:
+        return None   # macOS no deja leerla sin permiso
+
+
+def _snapshots():
+    out = sh(['tmutil', 'listlocalsnapshots', '/'], 20)
+    return [l for l in out.splitlines() if 'com.apple.TimeMachine' in l]
+
+
+def limpieza(args):
+    ids = args.get('ids')
+    if not ids:   # solo mirar: qué hay y cuánto ocupa
+        it = []
+        cs = _caches(); it.append({'id': 'cache', 'n': 'Cachés de las apps', 'd': 'Temporales que las apps vuelven a crear solas', 'b': sum(map(ocupa, cs)), 'def': True})
+        lg = _logs_viejos(); it.append({'id': 'logs', 'n': 'Registros antiguos', 'd': f'{len(lg)} logs de más de 14 días (Mac y Plex)', 'b': sum(map(ocupa, lg)), 'def': True})
+        pa = _papelera()
+        if pa is None:
+            it.append({'id': 'papelera', 'n': 'Papelera', 'd': 'El Mac no deja vaciarla desde aquí sin darle permiso', 'b': 0, 'def': False, 'no': True})
+        else:
+            it.append({'id': 'papelera', 'n': 'Papelera', 'd': f'{len(pa)} elementos · se borran para siempre', 'b': sum(map(ocupa, pa)), 'def': True})
+        sn = _snapshots()
+        if sn:
+            it.append({'id': 'tm', 'n': 'Copias locales de Time Machine', 'd': f'{len(sn)} instantáneas guardadas en este disco; tu copia externa no se toca', 'b': None, 'def': True})
+        pr = _pruebas()
+        if pr:
+            it.append({'id': 'pruebas', 'n': 'Grabaciones de las pruebas del IPTV', 'd': f'{len(pr)} vídeos de prueba en ~/DVR/prueba_grabaciones', 'b': sum(map(ocupa, pr)), 'def': False})
+        uh = _uhf()
+        if uh:
+            it.append({'id': 'uhf', 'n': 'Grabaciones antiguas de UHF', 'd': ', '.join(os.path.basename(u) for u in uh)[:120], 'b': sum(map(ocupa, uh)), 'def': False})
+        return {'items': it, 'libre': os.statvfs('/').f_bavail * os.statvfs('/').f_frsize}
+    antes = os.statvfs('/'); antes = antes.f_bavail * antes.f_frsize
+    hecho = []
+    for i in ids:
+        if i == 'cache':
+            for p in _caches(): quita(p)
+        elif i == 'logs':
+            for p in _logs_viejos(): quita(p)
+        elif i == 'papelera':
+            for p in _papelera() or []: quita(p)
+        elif i == 'tm':
+            sh(['tmutil', 'thinlocalsnapshots', '/', '999999999999', '4'], 120)
+        elif i == 'pruebas':
+            for p in _pruebas(): quita(p)
+        elif i == 'uhf':
+            for p in _uhf(): quita(p)
+        else:
+            continue
+        hecho.append(i)
+    time.sleep(2)   # APFS tarda un momento en contar el espacio liberado
+    st = os.statvfs('/'); despues = st.f_bavail * st.f_frsize
+    log(f'limpieza: {",".join(hecho)} · {(despues - antes) / 1e9:.2f} GB')
+    gb = f'{max(0, despues - antes) / 1e9:.1f}'.replace('.', ',')
+    libre = f'{despues / 1e9:.0f}'
+    return {'texto': f'Disco limpio: {gb} GB liberados · quedan {libre} GB libres', 'ok': True, 'libre': despues}
+
+
+ORDENES = {'limpieza': limpieza, 'borra_grabacion': borra_grabacion, 'estado': lambda a: estado(), 'reinicia_threadfin': reinicia_threadfin, 'reinicia_plex': reinicia_plex,
            'revisa_grabaciones': revisa_grabaciones, 'prueba_iptv': prueba_iptv}
 
 
