@@ -77,7 +77,7 @@
   }
 
   // ---------- órdenes al Mac ----------
-  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3 };
+  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3, canales: 25e3, comprueba_canales: 100e3 };
   const seen = new Set();
   async function send(cmd, args = {}) {
     const id = crypto.randomUUID();
@@ -162,7 +162,7 @@
   }
 
   // ---------- pintar ----------
-  let S = store.get('last'), busy = false, actResult = null, feed = null, animated = false;
+  let S = store.get('last'), CH = store.get('canales'), busy = false, actResult = null, feed = null, animated = false;
   const running = new Set();   // órdenes enviadas que aún esperan respuesta (evita mandarlas dos veces)
   const COMP = [[/champions/i, 'Champions'], [/europa league/i, 'Europa League'], [/hypermotion/i, 'LaLiga Hypermotion'], [/laliga|la liga/i, 'LaLiga'], [/prensa/i, 'Rueda de prensa'], [/f1|fórmula/i, 'Fórmula 1']];
   function parseRec(t = '') {
@@ -221,10 +221,11 @@
     let disk = '';
     if (s.disco) {
       const used = 1 - s.disco.libre / s.disco.total, dl = s.disco.libre < 15e9 ? 'bad' : s.disco.libre < 40e9 ? 'warn' : 'ok';
-      disk = tile(`h2 disk ${dl === 'bad' ? 'bad' : ''}`, 'Disco', `de ${GB(s.disco.total)} GB`, `<button class="rbtn" data-act="clean" aria-label="Limpiar disco" title="Limpiar disco">${ico('sparkle')}</button>`,
+      disk = tile(`h2 disk ${dl === 'bad' ? 'bad' : ''}`, 'Disco del Mac', `de ${GB(s.disco.total)} GB${(s.discos || []).length ? ` · + ${s.discos.length} externo${s.discos.length > 1 ? 's' : ''}` : ''}`, `<button class="rbtn" data-act="clean" aria-label="Limpiar disco" title="Limpiar disco">${ico('sparkle')}</button>`,
         `${badge(dl, dl === 'ok' ? 'Con espacio' : dl === 'warn' ? 'Se va llenando' : 'Casi lleno')}
         ${gauge(used, `<b>${GB(s.disco.libre)}<span class="u">GB</span></b><small>libres</small>`)}
         <div class="legend"><span><i></i>Usado ${Math.round(used * 100)} %</span><span><i class="d"></i>Grabaciones ${GB(s.disco.grabaciones || 0)} GB</span></div>
+        ${(s.discos || []).map((d) => `<div class="ext"><div class="row"><b>${ico('disk')}${esc(d.n)}</b><small>${GB(d.libre)} de ${GB(d.total)} GB libres</small></div><div class="meter"><b style="width:${Math.round(100 * (1 - d.libre / d.total))}%"></b></div></div>`).join('')}
         <button class="pill" data-act="clean">${ico('sparkle')}Limpiar disco</button>`);
     }
 
@@ -263,9 +264,30 @@
     app.innerHTML = `
       ${actResult ? `<div class="note ${actResult.ok ? 'ok' : 'bad'}"><span>${esc(actResult.texto)}</span>${actResult.ocupado ? `<button class="pill" data-cmd="reinicia_plex:forzar" data-label="Reiniciar Plex igualmente" data-confirm>Reiniciar igualmente</button>` : ''}<button class="x" data-act="note-close" aria-label="Cerrar">✕</button></div>` : ''}
       ${clean ? cleanHtml() : ''}
-      <section class="bento">${status}${disk}${recs}${plex}${tuner}${iptv}${dns}${nexts}${energy}${guide}${mac}</section>
+      <section class="bento">${status}${disk}${recs}${plex}${tuner}${chanTile()}${iptv}${dns}${nexts}${energy}${guide}${mac}</section>
       ${cfg.v ? `<section class="tile w4 feed"><div class="th"><h3>Avisos de vigilancia<small>últimas 12 h</small></h3></div><div class="list" id="feed">${feedHtml()}</div></section>` : ''}`;
     updateSub();
+  }
+
+  // ---------- canales LaLiga: gráfico de las últimas 24 h ----------
+  const STN = { o: 'va bien', n: 'vídeo negro de relleno', x: 'caído', l: 'muy lento', s: 'sin comprobar: sintonizador en uso', '.': 'sin datos' };
+  function chanTile() {
+    const head = (sub) => `<div class="th"><h3>Canales LaLiga<small>${sub}</small></h3>${rbtn('comprueba_canales', 'scan', 'Comprobar los canales ahora')}</div>`;
+    if (!CH?.filas) return `<article class="tile w4 chans">${head('cada 15 min · últimas 24 h')}<p class="empty">Todavía no hay datos: el Mac comprueba los canales cada 15 minutos.</p></article>`;
+    const rows = CH.filas.map((f, i) => {
+      const hechas = [...f.s].filter((c) => 'onxl'.includes(c)).length, bien = [...f.s].filter((c) => c === 'o').length;
+      const pct = hechas ? Math.round(100 * bien / hechas) : null;
+      const bars = [...f.s].map((c, j) => `<i class="c-${c === '.' ? 'e' : c}" title="${hm(CH.ini + j * CH.paso)} · ${STN[c]}"></i>`).join('');
+      const first = i === 0 || CH.filas[i - 1].g !== f.g;
+      return `${first ? `<div class="cg">${esc(f.g)}</div>` : ''}<div class="cr"><b>${esc(f.v)}</b><div class="strip">${bars}</div>
+        <div class="cs"><span class="st c-${f.u || 'e'}">${f.u ? STN[f.u].split(':')[0].toUpperCase() : '—'}</span><small>${f.u === 'o' || f.u === 'l' ? `${String(f.m).replace('.', ',')} Mbit/s · ` : ''}${pct == null ? '' : `${pct} % bien`}</small></div></div>`;
+    }).join('');
+    const axis = [0, 6, 12, 18, 24].map((h) => `<span>${h === 24 ? 'ahora' : hm(CH.ini + h * 3600)}</span>`).join('');
+    const caidos = CH.filas.filter((f) => f.u === 'n' || f.u === 'x');
+    return `<article class="tile w4 chans">${head(`cada 15 min · últimas 24 h${CH.filas[0]?.t ? ` · última ${ago(Math.max(...CH.filas.map((f) => f.t || 0)))}` : ''}`)}
+      ${badge(caidos.length ? 'warn' : 'ok', caidos.length ? `Ahora no van: ${caidos.map((f) => `${f.g.split(' ')[0]} ${f.v}`).join(', ')}` : 'Todas las variantes van bien')}
+      <div class="chart">${rows}<div class="cr axis"><b></b><div class="ax">${axis}</div><div></div></div></div>
+      <div class="legend"><span><i></i>Va bien</span><span><i class="r"></i>Vídeo negro</span><span><i class="x"></i>Caído</span><span><i class="y"></i>Lento</span><span><i class="d"></i>Sin comprobar</span></div></article>`;
   }
 
   // ---------- limpiar el disco ----------
@@ -308,6 +330,8 @@
     try {
       S = await send('estado'); store.set('last', S);
       if (manual) toast('Actualizado');
+      render();
+      try { CH = await send('canales'); store.set('canales', CH); } catch { /* el gráfico se queda con lo último */ }
     } catch (e) { toast(e.message); }
     busy = false; $('#refresh').classList.remove('spin'); render();
     loadFeed();
@@ -341,6 +365,7 @@
     try {
       const r = await send(cmd, cmd === 'limpieza' ? { ids: [...clean.sel] } : flag === 'forzar' ? { forzar: true } : {});
       if (cmd === 'limpieza') { clean = null; if (S?.disco && r.libre) { S.disco.libre = r.libre; store.set('last', S); } }
+      if (r.filas) { CH = r; store.set('canales', r); }
       actResult = r;
       toast(r.texto);
       if (cmd.startsWith('reinicia')) setTimeout(() => refresh(), 1500);

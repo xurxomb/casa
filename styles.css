@@ -240,3 +240,40 @@ body.unpaired .tools, body.unpaired .link { display: none; }
 .ticks i { flex: 1; max-width: 4px; border-radius: 2px; background: rgba(255, 225, 200, .18); }
 .ticks i.on { background: var(--lime); }
 .mini small svg { width: 15px; height: 15px; flex: none; color: var(--lime); }
+
+/* canales LaLiga: una tira de 96 rayitas (15 min cada una) por variante */
+.chans { min-height: 0; }
+.chart { display: grid; gap: 6px; }
+.cg { margin-top: 8px; color: var(--t2); font: 600 12px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.cg:first-child { margin-top: 0; }
+.cr { display: grid; grid-template-columns: 74px minmax(0, 1fr) 170px; gap: 14px; align-items: center; }
+.cr > b { font: 600 14px var(--mono); }
+.strip { display: grid; grid-template-columns: repeat(96, minmax(0, 1fr)); gap: 2px; height: 30px; }
+.strip i { border-radius: 2px; background: rgba(255, 225, 200, .07); }
+.strip i:hover { outline: 1px solid #fff; }
+.c-o { background: var(--ok) !important; color: var(--ok); }
+.chans .legend i:not([class]) { background: var(--ok); }
+.c-n { background: var(--bad) !important; color: var(--bad); }
+.c-x { background: repeating-linear-gradient(0deg, var(--bad) 0 3px, transparent 3px 6px) !important; color: var(--bad); }
+.c-l { background: var(--warn) !important; color: var(--warn); }
+.c-s { background: rgba(255, 225, 200, .24) !important; color: var(--t3); }
+.c-e { color: var(--t3); }
+.cs { display: grid; gap: 2px; text-align: right; }
+.cs .st { font: 600 12.5px var(--mono); background: none !important; }
+.cs small { color: var(--t3); font: 12px var(--mono); }
+.axis .ax { display: flex; justify-content: space-between; color: var(--t3); font: 11.5px var(--mono); }
+.chans .legend { flex-wrap: wrap; justify-content: flex-start; gap: 8px 18px; }
+.legend i.r { background: var(--bad); } .legend i.x { background: repeating-linear-gradient(0deg, var(--bad) 0 2px, transparent 2px 4px); } .legend i.y { background: var(--warn); }
+.ext { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ext .row { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.ext b { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 14px; }
+.ext b svg { width: 15px; height: 15px; color: var(--lime); }
+.ext small { color: var(--t2); font: 12.5px var(--mono); }
+.ext .meter { margin-top: 0; height: 6px; border-radius: 99px; background: rgba(255, 225, 200, .14); overflow: hidden; }
+.ext .meter b { display: block; height: 100%; background: var(--lime); border-radius: inherit; }
+@media (max-width: 640px) {
+  .cr { grid-template-columns: 56px minmax(0, 1fr); gap: 10px; }
+  .cr .cs { grid-column: 2; text-align: left; display: flex; gap: 10px; align-items: baseline; margin-top: -2px; }
+  .strip { height: 24px; gap: 1px; }
+  .axis > div:last-child { display: none; }
+}

@@ -6,7 +6,8 @@ las comprueba y responde en otro tema. Todo va cifrado y firmado con una clave q
 solo tienen el Mac y tu móvil: ntfy solo ve texto ilegible.
 
   · Configuración: ~/DVR/casa/casa.json (0600) — la crea instala.sh
-  · Órdenes permitidas: estado, reinicia_threadfin, reinicia_plex, revisa_grabaciones, prueba_iptv
+  · Órdenes permitidas: estado, reinicia_threadfin, reinicia_plex, revisa_grabaciones, prueba_iptv,
+    borra_grabacion, limpieza, canales, comprueba_canales
   · Nada más se puede ejecutar: no hay órdenes libres.
 
 Cifrado (igual que en app.js):
@@ -164,6 +165,7 @@ def estado():
         s['disco']['grabaciones'] = int(du[0]) * 1024 if du else 0
     except Exception:
         pass
+    s['discos'] = discos()
     # servicios
     t0 = time.time(); c = http_code('http://127.0.0.1:32400/identity'); tp = time.time() - t0
     s['plex'] = {'ok': c == 200, 'codigo': c, 'ms': round(tp * 1000)}
@@ -265,6 +267,11 @@ def revisa_grabaciones(args):
 
 
 def prueba_iptv(args):
+    with _vig_lock:
+        return _prueba_iptv(args)
+
+
+def _prueba_iptv(args):
     ocupado, canal = sintonizador()
     if ocupado:
         return {'texto': f'El sintonizador está ocupado ({canal or "Plex"}): no hago la prueba para no cortar nada.', 'ok': False}
@@ -460,8 +467,198 @@ def limpieza(args):
     return {'texto': f'Disco limpio: {gb} GB liberados · quedan {libre} GB libres', 'ok': True, 'libre': despues}
 
 
+# ---------------- vigilante de canales LaLiga ----------------
+# Cada 15 min pide un trocito (≈380 KB) de cada variante, directo al proveedor, y lo tira:
+# no se guarda vídeo en el disco. Si el proveedor redirige al servidor del vídeo negro de relleno
+# (185.202.100.52, siempre los mismos bytes), el canal está caído aunque «funcione».
+# Solo se guarda el resultado (estado, Mbit/s) en ~/DVR/casa/canales.json, y cada noche a las 4:00
+# se recorta a las últimas 24 h.
+VIGILADOS = [
+    ('Movistar LaLiga', 'HD', '2126805'), ('Movistar LaLiga', 'UHD', '2126796'), ('Movistar LaLiga', 'HDR', '2126793'), ('Movistar LaLiga', 'HEVC', '2126798'),
+    ('DAZN LaLiga', 'HD', '839982'), ('DAZN LaLiga', 'UHD', '839972'), ('DAZN LaLiga', 'VIP UHD', '839974'), ('DAZN LaLiga', 'HEVC', '839973'),
+]
+PASO = 900
+CANALES = os.path.join(HOME, 'DVR/casa/canales.json')
+RELLENO_HOST = '185.202.100.52'
+UA = 'VLC/3.0.20 LibVLC/3.0.20'
+_vig_lock = threading.Lock()
+
+
+def _urls():
+    try:
+        lines = open(os.path.join(HOME, 'DVR/iptv.m3u'), errors='ignore').read().splitlines()
+    except OSError:
+        return {}
+    out = {}
+    for i, l in enumerate(lines[:-1]):
+        if l.startswith('#EXTINF'):
+            m = re.search(r'/(\d+)(?:\.\w+)?$', lines[i + 1])
+            if m:
+                out[m.group(1)] = lines[i + 1]
+    return out
+
+
+def _hist():
+    try:
+        return json.load(open(CANALES))
+    except Exception:
+        return {'relleno': [], 'muestras': []}
+
+
+def _guarda_hist(h):
+    corte = time.time() - 24 * 3600
+    h['muestras'] = [m for m in h['muestras'] if m[0] >= corte]
+    tmp = CANALES + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(h, f, separators=(',', ':'))
+    os.replace(tmp, CANALES)
+
+
+def _sonda(url, relleno):
+    """estado de una variante: o = va bien · n = vídeo negro de relleno · x = caído · l = muy lento"""
+    t0 = time.time()
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': UA}), timeout=10)
+    except Exception:
+        return 'x', 0, None, None
+    try:
+        host = urllib.parse.urlparse(r.geturl()).hostname
+        first = None; n = 0; huella = None
+        while n < 384 * 1024 and time.time() - t0 < 6:
+            b = r.read(65536)
+            if not b:
+                break
+            if first is None:
+                first = time.time() - t0
+                huella = hashlib.sha1(b[:4096]).hexdigest()[:12]
+            n += len(b)
+    except Exception:
+        return 'x', 0, None, None
+    finally:
+        r.close()
+    mbps = round(n * 8 / max(.1, time.time() - t0) / 1e6, 1)
+    if host == RELLENO_HOST or (huella and huella in relleno):
+        return 'n', mbps, first, huella if host == RELLENO_HOST else None
+    if not n:
+        return 'x', 0, None, None
+    return ('l' if mbps < 1 or (first or 9) > 5 else 'o'), mbps, round(first or 0, 2), None
+
+
+def _ocupado_por_plex():
+    if sintonizador()[0]:
+        return True
+    t = plex_token()   # una grabación a punto de empezar: no molestar
+    if t:
+        try:
+            for sub in plex('/media/subscriptions?includeGrabs=1', t)['MediaContainer'].get('MediaSubscription', []):
+                for op in sub.get('MediaGrabOperation', []):
+                    me = ((op.get('Metadata') or {}).get('Media') or [{}])[0]
+                    ini = me.get('beginsAt') or 0
+                    if op.get('status') == 'inprogress' or 0 <= ini - time.time() < 300:
+                        return True
+        except Exception:
+            pass
+    return False
+
+
+def comprueba_canales(args=None):
+    if not _vig_lock.acquire(blocking=False):
+        return canales()
+    try:
+        h = _hist()
+        ahora = int(time.time())
+        if _ocupado_por_plex():
+            h['muestras'] += [[ahora, sid, 's', 0] for _, _, sid in VIGILADOS]
+            _guarda_hist(h)
+            return {**canales(), 'texto': 'El sintonizador está en uso: no compruebo para no cortar nada', 'ok': False}
+        urls = _urls()
+        relleno = set(h.get('relleno', []))
+        for _, _, sid in VIGILADOS:
+            if sid not in urls:
+                continue
+            st, mbps, _, huella = _sonda(urls[sid], relleno)
+            if huella:
+                relleno.add(huella)
+            h['muestras'].append([int(time.time()), sid, st, mbps])
+            time.sleep(1.5)
+        h['relleno'] = sorted(relleno)[-10:]
+        _guarda_hist(h)
+        bien = sum(1 for m in h['muestras'] if m[0] >= ahora and m[2] == 'o')
+        return {**canales(), 'texto': f'Canales comprobados: {bien} de {len(VIGILADOS)} van bien', 'ok': True}
+    finally:
+        _vig_lock.release()
+
+
+def canales(args=None):
+    """resumen compacto de las últimas 24 h, en franjas de 15 min, para el gráfico del panel"""
+    h = _hist()
+    fin = int(time.time()) // PASO * PASO + PASO
+    ini = fin - 96 * PASO
+    filas = []
+    for g, v, sid in VIGILADOS:
+        tira = ['.'] * 96
+        ult = None
+        for t, s_, st, mbps in h['muestras']:
+            if s_ != sid or t < ini:
+                continue
+            i = (t - ini) // PASO
+            prio = 'xnlos.'   # si hay varias en una franja, gana la peor
+            if 0 <= i < 96 and prio.index(st) < prio.index(tira[i]):
+                tira[i] = st
+            if not ult or t >= ult[0]:
+                ult = (t, st, mbps)
+        filas.append({'g': g, 'v': v, 's': ''.join(tira), 'u': ult[1] if ult else None, 'm': ult[2] if ult else None, 't': ult[0] if ult else None})
+    return {'ini': ini, 'paso': PASO, 'filas': filas}
+
+
+def vigia():
+    """hilo: comprueba cada 15 min (alineado al reloj) y a las 4:00 recorta el historial"""
+    time.sleep(20)
+    podado = None
+    while True:
+        try:
+            comprueba_canales()
+        except Exception as e:
+            log(f'vigía de canales: {e}')
+        hoy = datetime.now()
+        if hoy.hour == 4 and podado != hoy.date():
+            try:
+                _guarda_hist(_hist())
+                podado = hoy.date()
+                log('vigía de canales: historial recortado a 24 h')
+            except Exception:
+                pass
+        time.sleep(PASO - time.time() % PASO + 5)
+
+
+def discos():
+    """discos externos montados (p. ej. el de 1 TB por USB-C)"""
+    out = []
+    raiz = os.stat('/').st_dev
+    rt = os.statvfs('/'); raiz_total = rt.f_blocks * rt.f_frsize   # los volúmenes del propio disco (Recovery…) comparten tamaño
+    try:
+        nombres = sorted(os.listdir('/Volumes'))
+    except OSError:
+        return out
+    for n in nombres:
+        p = os.path.join('/Volumes', n)
+        try:
+            if not os.path.ismount(p) or os.stat(p).st_dev == raiz or n.startswith('.') or 'TimeMachine' in n:
+                continue
+            st = os.statvfs(p)
+            if st.f_blocks * st.f_frsize == raiz_total or n in ('Recovery', 'Preboot', 'VM', 'Update'):
+                continue
+            if st.f_blocks * st.f_frsize < 8e9:   # imágenes de disco, pendrives de instalación…
+                continue
+            out.append({'n': n, 'libre': st.f_bavail * st.f_frsize, 'total': st.f_blocks * st.f_frsize})
+        except OSError:
+            continue
+    return out
+
+
 ORDENES = {'limpieza': limpieza, 'borra_grabacion': borra_grabacion, 'estado': lambda a: estado(), 'reinicia_threadfin': reinicia_threadfin, 'reinicia_plex': reinicia_plex,
-           'revisa_grabaciones': revisa_grabaciones, 'prueba_iptv': prueba_iptv}
+           'revisa_grabaciones': revisa_grabaciones, 'prueba_iptv': prueba_iptv,
+           'canales': canales, 'comprueba_canales': comprueba_canales}
 
 
 # ---------------- ntfy ----------------
@@ -537,4 +734,5 @@ if __name__ == '__main__':
     elif sys.argv[1:2] == ['orden']:
         print(json.dumps(ORDENES[sys.argv[2]]({}), ensure_ascii=False, indent=1))
     else:
+        threading.Thread(target=vigia, daemon=True).start()
         Agente(conf).escucha()
