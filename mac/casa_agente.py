@@ -7,7 +7,8 @@ solo tienen el Mac y tu móvil: ntfy solo ve texto ilegible.
 
   · Configuración: ~/DVR/casa/casa.json (0600) — la crea instala.sh
   · Órdenes permitidas: estado, reinicia_threadfin, reinicia_plex, revisa_grabaciones, prueba_iptv,
-    borra_grabacion, limpieza, canales, comprueba_canales
+    borra_grabacion, limpieza, canales, comprueba_canales, internet, velocidad, red, red_ajusta,
+    copia, reinicia_agente, actualiza_guia
   · Nada más se puede ejecutar: no hay órdenes libres.
 
 Cifrado (igual que en app.js):
@@ -166,6 +167,7 @@ def estado():
     except Exception:
         pass
     s['discos'] = discos()
+    s['copia'] = copias_info()
     # servicios
     t0 = time.time(); c = http_code('http://127.0.0.1:32400/identity'); tp = time.time() - t0
     s['plex'] = {'ok': c == 200, 'codigo': c, 'ms': round(tp * 1000)}
@@ -694,10 +696,300 @@ def discos():
             continue
     return out
 
+# ---------------- internet de casa ----------------
+NET = os.path.join(HOME, 'DVR/casa/internet.json')
+_net_lock = threading.Lock()
+
+
+def _router():
+    m = re.search(r'gateway: (\S+)', sh(['route', '-n', 'get', 'default']))
+    return m.group(1) if m else '192.168.1.1'
+
+
+def _ping(host, n=3):
+    out = sh(['ping', '-c', str(n), '-i', '0.3', '-t', '4', host], timeout=8)
+    m = re.search(r'(\d+) packets received', out)
+    rtt = re.search(r'= [\d.]+/([\d.]+)/', out)
+    return (int(m.group(1)) if m else 0), (float(rtt.group(1)) if rtt else None)
+
+
+def _net():
+    try:
+        h = json.load(open(NET))
+    except Exception:
+        h = {}
+    corte = time.time() - 86400
+    h['m'] = [x for x in h.get('m', []) if x[0] >= corte]
+    return h
+
+
+def _guarda_net(h):
+    tmp = NET + '.tmp'
+    json.dump(h, open(tmp, 'w'), separators=(',', ':'))
+    os.replace(tmp, NET)
+
+
+def mide_internet():
+    """cada minuto: o bien · l lento o pierde paquetes · x sin internet · r sin router (wifi)"""
+    rec, ms = _ping('1.1.1.1')
+    if rec == 0:
+        rec, ms = _ping('8.8.8.8')
+    if rec == 0:
+        st = 'x' if _ping(_router(), 2)[0] else 'r'
+    else:
+        st = 'o' if rec == 3 and ms is not None and ms < 100 else 'l'
+    with _net_lock:
+        h = _net()
+        h['m'].append([int(time.time()), st, round(ms) if ms else None])
+        _guarda_net(h)
+    return st, ms
+
+
+def velocidad(args=None):
+    """prueba de velocidad con la herramienta de Apple (gasta unos cientos de MB)"""
+    if _ocupado_por_plex() and not (args or {}).get('forzar'):
+        return {**internet(), 'texto': 'Ahora no: Plex está grabando o va a grabar', 'ok': False}
+    try:
+        r = json.loads(sh(['networkQuality', '-c'], timeout=90))
+        v = [int(time.time()), round(r['dl_throughput'] / 1e6), round(r['ul_throughput'] / 1e6)]
+    except Exception as e:
+        return {**internet(), 'texto': f'No pude medir la velocidad ({str(e)[:60]})', 'ok': False}
+    with _net_lock:
+        h = _net(); h['v'] = v; _guarda_net(h)
+    return {**internet(), 'texto': f'Velocidad: {v[1]} Mbit/s de bajada y {v[2]} de subida', 'ok': True}
+
+
+def internet(args=None):
+    h = _net()
+    ini = int(time.time() // PASO * PASO - 95 * PASO)
+    tira = ['.'] * 96
+    for ts, st, _ in h['m']:
+        i = int((ts - ini) // PASO)
+        if 0 <= i < 96 and 'rxlo.'.index(st) < 'rxlo.'.index(tira[i]):
+            tira[i] = st
+    ok = [x[2] for x in h['m'] if x[2]]
+    caidos = sum(1 for x in h['m'] if x[1] in 'xr')
+    ult = h['m'][-1] if h['m'] else None
+    return {'ini': ini, 'paso': PASO, 's': ''.join(tira), 'u': ult[1] if ult else None, 'ms': ult[2] if ult else None,
+            'med': round(sum(ok) / len(ok)) if ok else None, 'caido': caidos, 'v': h.get('v')}
+
+
+# ---------------- dispositivos de la red ----------------
+RED = os.path.join(HOME, 'DVR/casa/red.json')
+_red_lock = threading.Lock()
+
+
+def _red():
+    try:
+        return json.load(open(RED))
+    except Exception:
+        return {}
+
+
+def _guarda_red(r):
+    tmp = RED + '.tmp'
+    json.dump(r, open(tmp, 'w'), ensure_ascii=False, separators=(',', ':'))
+    os.replace(tmp, RED)
+
+
+def _wiz(bcast):
+    w = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    w.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    w.settimeout(1.5)
+    out = set()
+    try:
+        w.sendto(b'{"method":"getSystemConfig","params":{}}', (bcast, 38899))
+        while True:
+            _, a = w.recvfrom(2048)
+            out.add(a[0])
+    except OSError:
+        pass
+    finally:
+        w.close()
+    return out
+
+
+def barre_red():
+    """toca cada dirección de la red para que aparezca en la tabla ARP y la lee"""
+    ip = sh(['ipconfig', 'getifaddr', 'en0']).strip()
+    if not ip:
+        return
+    base = ip.rsplit('.', 1)[0]
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    for i in range(1, 255):
+        try:
+            s.sendto(b'', (f'{base}.{i}', 9))
+        except OSError:
+            pass
+    s.close()
+    time.sleep(3)
+    wiz = _wiz(f'{base}.255')
+    router = _router()
+    yo = (re.search(r'ether (\S+)', sh(['ifconfig', 'en0'])) or [None, ''])[1]
+    ahora = int(time.time())
+    vistos = {}
+    for d_ip, mac in re.findall(r'\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-f:]+) on en0', sh(['arp', '-an'])):
+        if mac.startswith('ff:ff') or d_ip.endswith('.255') or mac.startswith('1:0:5e'):
+            continue
+        mac = ':'.join(x.zfill(2) for x in mac.split(':'))
+        vistos[mac] = d_ip
+    with _red_lock:
+        r = _red()
+        for mac, d_ip in vistos.items():
+            d = r.setdefault(mac, {'p': ahora})
+            d['ip'], d['u'] = d_ip, ahora
+            if mac == yo.lower() or d_ip == ip:
+                d['n'] = 'Este Mac'
+            elif d_ip == router:
+                d['n'] = 'Router'
+            elif d_ip in wiz:
+                d['n'] = 'Bombilla WiZ'
+            elif 'n' not in d and int(mac[1], 16) & 2:
+                d['n'] = 'Móvil o tablet'   # dirección privada: lo hacen iPhone y Android
+        # olvidar lo que no se ve en 7 días (salvo lo renombrado u oculto)
+        r = {k: v for k, v in r.items() if ahora - v.get('u', 0) < 7 * 86400 or v.get('a') or v.get('h')}
+        _guarda_red(r)
+
+
+def red(args=None):
+    ahora = time.time()
+    out = []
+    r = _red()
+    inicio = min((d.get('p', ahora) for d in r.values()), default=ahora)   # el primer barrido: nada es «nuevo»
+    for mac, d in r.items():
+        out.append({'m': mac, 'ip': d.get('ip'), 'n': d.get('a') or d.get('n') or '', 'r': bool(d.get('a')), 'o': ahora - d.get('u', 0) < 900,
+                    'h': bool(d.get('h')), 'new': ahora - d.get('p', ahora) < 86400 and d.get('p', ahora) - inicio > 3600, 'u': d.get('u')})
+    out.sort(key=lambda x: (not x['o'], x['n'] == '', x['n'].lower(), [int(p) for p in (x['ip'] or '0.0.0.0').split('.')]))
+    return {'d': out, 'ts': int(ahora)}
+
+
+def red_ajusta(args):
+    mac = str(args.get('m', '')).lower()
+    if not re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}', mac):
+        return {'texto': 'Dispositivo no válido', 'ok': False}
+    with _red_lock:
+        r = _red()
+        if mac not in r:
+            return {'texto': 'No conozco ese dispositivo', 'ok': False}
+        if 'nombre' in args:
+            n = re.sub(r'\s+', ' ', str(args['nombre'])).strip()[:40]
+            if n:
+                r[mac]['a'] = n
+            else:
+                r[mac].pop('a', None)
+        if 'oculto' in args:
+            r[mac]['h'] = bool(args['oculto'])
+        _guarda_red(r)
+    return {**red(), 'ok': True}
+
+
+# ---------------- copia de seguridad ----------------
+AJUSTES = os.path.join(HOME, 'DVR/casa/ajustes.json')
+GUARDA = 7
+
+
+def _destino_copias():
+    try:
+        d = json.load(open(AJUSTES)).get('copias')
+    except Exception:
+        d = None
+    return d or os.path.join(HOME, 'DVR/copias')
+
+
+def copias_info():
+    d = _destino_copias()
+    try:
+        fs = sorted(f for f in os.listdir(d) if f.startswith('copia-') and f.endswith('.tar.gz'))
+    except OSError:
+        fs = []
+    if not fs:
+        return {'n': 0, 'dir': d.replace(HOME, '~')}
+    ult = os.path.join(d, fs[-1])
+    return {'n': len(fs), 'dir': d.replace(HOME, '~'), 'ts': int(os.path.getmtime(ult)), 'b': os.path.getsize(ult)}
+
+
+def copia(args=None):
+    """configuración de Plex (base de datos incluida), Threadfin, scripts del DVR y servicios del Mac"""
+    import shutil, tempfile
+    d = _destino_copias()
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    plex_dir = os.path.join(HOME, 'Library/Application Support/Plex Media Server')
+    tmp = tempfile.mkdtemp(prefix='copia-', dir=d)
+    try:
+        px = os.path.join(tmp, 'Plex'); os.makedirs(px)
+        for pref in (os.path.join(HOME, 'Library/Preferences/com.plexapp.plexmediaserver.plist'), os.path.join(plex_dir, 'Preferences.xml')):
+            if os.path.exists(pref):
+                shutil.copy2(pref, px)
+        dbs = os.path.join(plex_dir, 'Plug-in Support/Databases')
+        for f in os.listdir(dbs):
+            if f.endswith('.db') and '-20' not in f and 'epg' not in f:
+                sh(['sqlite3', os.path.join(dbs, f), f".backup '{os.path.join(px, f)}'"], timeout=120)
+        tf = os.path.join(tmp, 'Threadfin'); os.makedirs(tf)
+        for f in os.listdir(os.path.join(HOME, '.threadfin')):
+            if f.endswith('.json'):
+                shutil.copy2(os.path.join(HOME, '.threadfin', f), tf)
+        la = os.path.join(tmp, 'LaunchAgents'); os.makedirs(la)
+        for f in os.listdir(os.path.join(HOME, 'Library/LaunchAgents')):
+            if f.startswith(('com.xurxo.', 'com.threadfin')):
+                shutil.copy2(os.path.join(HOME, 'Library/LaunchAgents', f), la)
+        nombre = os.path.join(d, datetime.now().strftime('copia-%Y%m%d-%H%M.tar.gz'))
+        sh(['tar', '-czf', nombre, '--exclude', '*.log', '--exclude', 'epg.xml', '--exclude', '__pycache__', '--exclude', 'prueba_grabaciones',
+            '--exclude', 'copias', '-C', tmp, 'Plex', 'Threadfin', 'LaunchAgents', '-C', HOME, 'DVR'], timeout=300)
+        os.chmod(nombre, 0o600)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    fs = sorted(f for f in os.listdir(d) if f.startswith('copia-') and f.endswith('.tar.gz'))
+    for f in fs[:-GUARDA]:
+        os.remove(os.path.join(d, f))
+    i = copias_info()
+    if not os.path.exists(nombre) or os.path.getsize(nombre) < 1e5:
+        return {'texto': 'La copia ha fallado', 'ok': False, 'copia': i}
+    log(f'copia de seguridad: {os.path.basename(nombre)} ({os.path.getsize(nombre) // 1_000_000} MB)')
+    return {'texto': f'Copia hecha: {os.path.getsize(nombre) / 1e6:.0f} MB en {i["dir"]}', 'ok': True, 'copia': i}
+
+
+# ---------------- reinicios ----------------
+def reinicia_agente(args=None):
+    threading.Timer(1.5, lambda: os._exit(0)).start()   # launchd lo vuelve a arrancar (KeepAlive)
+    return {'texto': 'El agente del Mac se reinicia; vuelve en unos 15 s', 'ok': True}
+
+
+def actualiza_guia(args=None):
+    sh(['launchctl', 'kickstart', f'gui/{UID}/com.xurxo.iptvm3u'])
+    return {'texto': 'Actualizando la guía y la lista de canales; tarda unos minutos', 'ok': True}
+
+
+def casa_vigia():
+    """hilo: internet cada minuto, red cada 5 min, velocidad a las 5:30 y copia a las 4:30"""
+    time.sleep(10)
+    hecho = {}
+    n = 0
+    while True:
+        try:
+            mide_internet()
+        except Exception as e:
+            log(f'internet: {e}')
+        if n % 5 == 0:
+            try:
+                barre_red()
+            except Exception as e:
+                log(f'red: {e}')
+        h = datetime.now()
+        for hora, minuto, clave, f in ((4, 30, 'copia', copia), (5, 30, 'vel', velocidad)):
+            if (h.hour, h.minute // 10 * 10) == (hora, minuto) and hecho.get(clave) != h.date():
+                hecho[clave] = h.date()
+                try:
+                    f({})
+                except Exception as e:
+                    log(f'{clave}: {e}')
+        n += 1
+        time.sleep(60 - time.time() % 60)
+
 
 ORDENES = {'limpieza': limpieza, 'borra_grabacion': borra_grabacion, 'estado': lambda a: estado(), 'reinicia_threadfin': reinicia_threadfin, 'reinicia_plex': reinicia_plex,
            'revisa_grabaciones': revisa_grabaciones, 'prueba_iptv': prueba_iptv,
-           'canales': canales, 'comprueba_canales': comprueba_canales}
+           'canales': canales, 'comprueba_canales': comprueba_canales, 'internet': internet, 'velocidad': velocidad,
+           'red': red, 'red_ajusta': red_ajusta, 'copia': copia, 'reinicia_agente': reinicia_agente, 'actualiza_guia': actualiza_guia}
 
 
 # ---------------- ntfy ----------------
@@ -774,4 +1066,5 @@ if __name__ == '__main__':
         print(json.dumps(ORDENES[sys.argv[2]]({}), ensure_ascii=False, indent=1))
     else:
         threading.Thread(target=vigia, daemon=True).start()
+        threading.Thread(target=casa_vigia, daemon=True).start()
         Agente(conf).escucha()

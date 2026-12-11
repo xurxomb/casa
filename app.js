@@ -77,7 +77,7 @@
   }
 
   // ---------- órdenes al Mac ----------
-  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3, canales: 25e3, comprueba_canales: 100e3 };
+  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3, canales: 25e3, comprueba_canales: 100e3, internet: 25e3, velocidad: 120e3, red: 25e3, red_ajusta: 25e3, copia: 300e3, reinicia_agente: 25e3, actualiza_guia: 25e3 };
   const seen = new Set();
   async function send(cmd, args = {}) {
     const id = crypto.randomUUID();
@@ -139,6 +139,11 @@
     more: '<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="3"/>',
     expand: '<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>',
     x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+    wifi: '<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.3a9.5 9.5 0 0 1 13 0M8.6 15.6a5 5 0 0 1 6.8 0"/><path d="M12 19h.01" stroke-width="3"/>',
+    eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/>',
+    eyeoff: '<path d="M3 3l18 18M10.6 5.6A10 10 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.1 3.9M6.6 6.6C3.7 8.4 2 12 2 12s3.6 6.5 10 6.5c1.6 0 3-.4 4.3-1"/><path d="M9.9 9.9a2.8 2.8 0 0 0 4 4"/>',
+    pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    save: '<path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
     link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   };
   const ico = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
@@ -179,7 +184,7 @@
     return dd === 0 ? 'hoy' : dd === 1 ? 'mañana' : d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' }); };
 
   // ---------- pintar ----------
-  let S = store.get('last'), CH = store.get('canales'), busy = false, actResult = null, feed = null, animated = false;
+  let S = store.get('last'), CH = store.get('canales'), NET = store.get('internet'), RED = store.get('red'), showHidden = false, busy = false, actResult = null, feed = null, animated = false;
   const running = new Set();   // órdenes enviadas que aún esperan respuesta (evita mandarlas dos veces)
   const COMP = [[/champions/i, 'Champions'], [/europa league/i, 'Europa League'], [/hypermotion/i, 'LaLiga Hypermotion'], [/laliga|la liga/i, 'LaLiga'], [/prensa/i, 'Rueda de prensa'], [/f1|fórmula/i, 'Fórmula 1']];
   function parseRec(t = '') {
@@ -227,12 +232,16 @@
     $('#macDot').className = `dot ${lvl === 'ok' ? '' : lvl}`;
 
     const title = !P.length ? 'Todo en orden' : bad ? (bad > 1 ? `${bad} cosas fallan` : 'Algo falla') : (P.length > 1 ? `${P.length} avisos` : 'Un aviso');
-    const status = tile(`w2 status ${bad ? 'bad' : ''}`, 'Estado', '', badge(lvl, lvl === 'ok' ? 'Bien' : lvl === 'warn' ? 'Revisar' : 'Falla'),
-      `<h2>${title}</h2>${P.length ? `<ul>${P.map(([k, x]) => `<li class="${k}">${esc(x)}</li>`).join('')}</ul>` : `<p>Plex, Threadfin, IPTV, DNS y disco funcionan.${now.length ? ' Ahora mismo está grabando.' : ''}</p>`}
-      <div class="minis">
-        <div class="mini"><small>${ico('plex')}Plex</small><b>${s.plex.ok ? `${s.plex.ms}<span class="u">ms</span>` : '<span style="color:var(--bad)">caído</span>'}</b></div>
-        <div class="mini"><small>${ico('shield')}AdGuard</small><b>${s.dns.ok ? `${s.dns.ms}<span class="u">ms</span>` : '<span style="color:var(--bad)">caído</span>'}</b></div>
-        <div class="mini"><small>${ico('wave')}Cortes IPTV</small><b>${s.iptv.cortes_hoy}<span class="u">hoy</span></b></div>
+    const tf = s.threadfin;
+    const svc = (ic, name, sub, lv, val, btn) => `<div class="sv"><span class="si">${ico(ic)}</span><div><b>${name}</b><small>${sub}</small></div><span class="sval ${lv}">${esc(val)}</span>${btn || '<span></span>'}</div>`;
+    const status = tile(`w2 h2 status ${bad ? 'bad' : ''}`, 'Estado', '', badge(lvl, lvl === 'ok' ? 'Bien' : lvl === 'warn' ? 'Revisar' : 'Falla'),
+      `<h2>${title}</h2>${P.length ? `<ul>${P.map(([k, x]) => `<li class="${k}">${esc(x)}</li>`).join('')}</ul>` : `<p>Plex, Threadfin, IPTV, internet y disco funcionan.${now.length ? ' Ahora mismo está grabando.' : ''}</p>`}
+      <div class="svc">
+        ${svc('mac', 'Mac', `${s.mac.arranque ? `encendido ${up(s.mac.arranque)} · ` : ''}batería ${s.energia.bateria ?? '–'} %${s.energia.cargador ? '' : ' sin cargador'}`, s.energia.despierto ? 'ok' : 'warn', s.energia.despierto ? 'no duerme' : 'se dormirá', rbtn('reinicia_agente', 'restart', 'Reiniciar el agente del Mac', true))}
+        ${svc('plex', 'Plex', 'servidor de vídeo', s.plex.ok ? 'ok' : 'bad', s.plex.ok ? `${s.plex.ms} ms` : 'caído', rbtn('reinicia_plex', 'restart', 'Reiniciar Plex', true))}
+        ${svc('tuner', 'Sintonizador', tf.ocupado ? esc(tf.canal || 'Plex lo está usando') : 'Threadfin', !tf.ok ? 'bad' : tf.ocupado ? 'warn' : 'ok', !tf.ok ? 'caído' : tf.ocupado ? 'en uso' : 'libre', rbtn('reinicia_threadfin', 'restart', 'Reiniciar Threadfin', true))}
+        ${svc('shield', 'AdGuard', 'bloquea anuncios', s.dns.ok ? 'ok' : 'bad', s.dns.ok ? `${s.dns.ms} ms` : 'caído', '')}
+        ${svc('guide', 'Guía', `${Number(s.guia.programas || 0).toLocaleString('es-ES')} programas`, s.guia.ultima && Date.now() - Date.parse(s.guia.ultima.replace(' ', 'T')) < 26 * 36e5 ? 'ok' : 'warn', s.guia.ultima ? `${day(Date.parse(s.guia.ultima.replace(' ', 'T')) / 1000)} ${s.guia.ultima.slice(11)}` : 'sin datos', rbtn('actualiza_guia', 'restart', 'Actualizar la guía ahora', true))}
       </div>`);
 
     let disk = '';
@@ -243,7 +252,7 @@
         ${gauge(used, `<b>${GB(s.disco.libre)}<span class="u">GB</span></b><small>libres</small>`)}
         <div class="legend"><span><i></i>Usado ${Math.round(used * 100)} %</span><span><i class="d"></i>Grabaciones ${GB(s.disco.grabaciones || 0)} GB</span></div>
         ${(s.discos || []).map((d) => `<div class="ext"><div class="row"><b>${ico('disk')}${esc(d.n)}</b><small>${GB(d.libre)} de ${GB(d.total)} GB libres</small></div><div class="meter"><b style="width:${Math.round(100 * (1 - d.libre / d.total))}%"></b></div></div>`).join('')}
-        <button class="pill" data-act="clean">${ico('sparkle')}Limpiar disco</button>`);
+        <div class="bk"><span class="si">${ico('save')}</span><div><b>Copia de seguridad</b><small>${s.copia?.ts ? `${day(s.copia.ts)} ${hm(s.copia.ts)} · ${fmtB(s.copia.b)} · guarda ${s.copia.n} de 7 en ${esc(s.copia.dir)}` : 'cada noche a las 4:30'}</small></div>${rbtn('copia', 'save', 'Hacer una copia de seguridad ahora')}</div>`);
     }
 
     const recRows = [
@@ -254,16 +263,6 @@
     const recs = tile('h2 recs', 'Grabaciones', `${ult.length} hechas${now.length ? ' · 1 grabando' : ''}`, rbtn('revisa_grabaciones', 'scan', 'Revisar grabaciones ahora'),
       recRows.length ? `<div class="list">${recRows.join('')}</div>
         <div class="rfoot"><span><b class="okc">${ult.filter((r) => r.ok === true).length}</b> bien</span><span><b class="badc">${ult.filter((r) => r.ok === false).length}</b> con fallos</span><span><b>${ult.filter((r) => r.ok == null).length}</b> sin revisar</span><span><b>${GB(s.disco?.grabaciones || 0)}</b> GB en disco</span></div>` : `<p class="empty">${s.grab.vinculado ? 'Todavía no hay grabaciones.' : 'Vincula el revisor de grabaciones con Plex para verlas aquí.'}</p>`);
-
-    const plex = tile(s.plex.ok ? '' : 'bad', 'Plex', 'servidor de vídeo', rbtn('reinicia_plex', 'restart', 'Reiniciar Plex', true),
-      `${badge(s.plex.ok ? 'ok' : 'bad', s.plex.ok ? 'En marcha' : `Caído · ${s.plex.codigo}`)}<div class="big">${s.plex.ok ? `${s.plex.ms}<span class="u">ms</span>` : 'Caído'}</div><div class="sub">tiempo de respuesta</div>`);
-    const tf = s.threadfin;
-    const tuner = tile(tf.ok ? '' : 'bad', 'Sintonizador', 'Threadfin', rbtn('reinicia_threadfin', 'restart', 'Reiniciar Threadfin', true),
-      `${badge(!tf.ok ? 'bad' : tf.ocupado ? 'warn' : 'ok', !tf.ok ? 'No responde' : tf.ocupado ? 'Grabando o viendo' : 'Listo')}<div class="big">${!tf.ok ? 'Caído' : tf.ocupado ? 'En uso' : 'Libre'}</div><div class="sub">${tf.ocupado ? esc(tf.canal || 'Plex lo está usando') : '1 sintonizador'}</div>`);
-    const iptv = tile('', 'IPTV', 'la señal de los canales', rbtn('prueba_iptv', 'test', 'Probar el IPTV (10 s del canal 1)'),
-      `${badge(s.iptv.cortes_hoy >= 3 ? 'warn' : 'ok', s.iptv.cortes_hoy >= 3 ? 'Inestable' : 'Estable')}<div class="big">${s.iptv.cortes_hoy}<span class="u">${s.iptv.cortes_hoy === 1 ? 'corte' : 'cortes'}</span></div><div class="sub">${s.iptv.ultimo_corte ? `hoy · el último a las ${s.iptv.ultimo_corte}` : 'hoy, sin cortes'}</div>`);
-    const dns = tile(s.dns.ok ? '' : 'bad', 'AdGuard', 'el DNS de casa', '',
-      `${badge(s.dns.ok ? 'ok' : 'bad', s.dns.ok ? 'Responde' : 'Caído')}<div class="big">${s.dns.ok ? `${s.dns.ms}<span class="u">ms</span>` : 'Caído'}</div><div class="sub">${s.dns.ok ? 'bloqueando anuncios' : 'puede fallar internet'}</div>`);
 
     const upc = [...now, ...next].slice(0, 2);
     const nexts = tile('w2 next', 'Próximas grabaciones', `${next.length} programada${next.length === 1 ? '' : 's'}`, '',
@@ -285,18 +284,11 @@
         <div class="sub">${row ? `${esc(row.g === 'Próximas grabaciones' ? (row.nom || row.v) : `${row.g} ${row.v}`)}${okp != null ? ` · ${okp} % bien en 24 h` : ''}${row.u === 'o' || row.u === 'l' ? ` · ${String(row.m).replace('.', ',')} Mbit/s` : ''}` : 'El Mac lo vigilará en cuanto falten menos de 24 h'}</div>
         ${row ? `<div class="strip mini-strip">${[...row.s].map((c) => `<i class="c-${c === '.' ? 'e' : c}"></i>`).join('')}</div>` : ''}`);
 
-    const en = s.energia;
-    const energy = tile(!en.cargador || !en.despierto ? 'warn' : '', 'Energía', en.cargador ? 'con cargador' : 'sin cargador', '',
-      `${gauge((en.bateria ?? 0) / 100, `<b>${en.bateria ?? '–'}<span class="u">%</span></b><small>${en.despierto ? 'no se duerme' : 'se dormirá'}</small>`, true)}`);
-    const guide = tile('', 'Guía', 'programación de canales', '',
-      `${badge('ok', s.guia.ultima ? day(Date.parse(s.guia.ultima.replace(' ', 'T')) / 1000) : 'sin datos')}<div class="big">${s.guia.ultima ? esc(s.guia.ultima.slice(11)) : '–'}</div><div class="sub">${Number(s.guia.programas || 0).toLocaleString('es-ES')} programas</div>`);
-    const mac = tile('', 'Mac', esc(s.mac.ip || 'sin red'), '',
-      `${badge('ok', `carga ${String(s.mac.carga).replace('.', ',')}`)}<div class="big">${s.mac.arranque ? up(s.mac.arranque).replace(/(\d+) (d|h|min)/g, '$1<span class="u">$2</span> ') : '–'}</div><div class="sub">encendido sin parar</div>`);
 
     app.innerHTML = `
       ${actResult ? `<div class="note ${actResult.ok ? 'ok' : 'bad'}"><span>${esc(actResult.texto)}</span>${actResult.ocupado ? `<button class="pill" data-cmd="reinicia_plex:forzar" data-label="Reiniciar Plex igualmente" data-confirm>Reiniciar igualmente</button>` : ''}<button class="x" data-act="note-close" aria-label="Cerrar">✕</button></div>` : ''}
       ${clean ? cleanHtml() : ''}
-      <section class="bento">${status}${disk}${recs}${plex}${tuner}${chanTile()}${nexts}${nextCh}<div class="row5">${energy}${iptv}${dns}${guide}${mac}</div></section>
+      <section class="bento">${status}${disk}${recs}${chanTile()}${nexts}${nextCh}${netTile()}${wifiTile()}</section>
       ${cfg.v ? `<section class="tile w4 feed"><div class="th"><h3>Avisos de vigilancia<small>últimas 12 h</small></h3></div><div class="list" id="feed">${feedHtml()}</div></section>` : ''}`;
     updateSub();
   }
@@ -316,10 +308,42 @@
     }).join('');
     const axis = [0, 6, 12, 18, 24].map((h) => `<span>${h === 24 ? 'ahora' : hm(CH.ini + h * 3600)}</span>`).join('');
     const caidos = CH.filas.filter((f) => f.u === 'n' || f.u === 'x');
-    return `<article class="tile w4 chans">${head(`cada 15 min · últimas 24 h${CH.filas[0]?.t ? ` · última ${ago(Math.max(...CH.filas.map((f) => f.t || 0)))}` : ''}`)}
+    const ct = S?.iptv ? ` · ${S.iptv.cortes_hoy ? `${S.iptv.cortes_hoy} corte${S.iptv.cortes_hoy > 1 ? 's' : ''} hoy, el último a las ${S.iptv.ultimo_corte}` : 'sin cortes hoy'}` : '';
+    return `<article class="tile w4 chans">${head(`cada 15 min · últimas 24 h${ct}${CH.filas[0]?.t ? ` · última ${ago(Math.max(...CH.filas.map((f) => f.t || 0)))}` : ''}`)}
       ${badge(caidos.length ? 'warn' : 'ok', caidos.length ? `Ahora no van: ${caidos.map((f) => `${f.g.split(' ')[0]} ${f.v}`).join(', ')}` : 'Todas las variantes van bien')}
       <div class="chart">${rows}<div class="cr axis"><b></b><div class="ax">${axis}</div><div></div></div></div>
       <div class="legend"><span><i></i>Va bien</span><span><i class="r"></i>Vídeo negro</span><span><i class="x"></i>Caído</span><span><i class="y"></i>Lento</span><span><i class="d"></i>Sin comprobar</span></div></article>`;
+  }
+
+  // ---------- internet y wifi ----------
+  const NST = { o: 'Va bien', l: 'Lento o pierde paquetes', x: 'Sin internet', r: 'Sin router ni wifi', '.': 'Sin datos' };
+  function netTile() {
+    const btn = rbtn('velocidad', 'gauge', 'Medir la velocidad ahora (gasta unos cientos de MB)');
+    if (!NET?.s) return tile('w2 net', 'Internet', 'cada minuto · últimas 24 h', btn, '<p class="empty">Todavía no hay datos: el Mac lo mide cada minuto.</p>');
+    const lv = NET.u === 'o' ? 'ok' : NET.u === 'l' ? 'warn' : 'bad';
+    const bars = [...NET.s].map((c, j) => `<i class="c-${c === '.' ? 'e' : c === 'r' ? 'x' : c === 'x' ? 'n' : c}" title="${hm(NET.ini + j * NET.paso)} · ${NST[c]}"></i>`).join('');
+    const axis = [0, 6, 12, 18, 24].map((h) => `<span>${h === 24 ? 'ahora' : hm(NET.ini + h * 3600)}</span>`).join('');
+    const v = NET.v;
+    return tile(`w2 net ${lv === 'bad' ? 'bad' : ''}`, 'Internet', `cada minuto · últimas 24 h · ${NET.caido ? `${NET.caido} min sin conexión` : 'sin cortes'}`, btn,
+      `${badge(lv, NST[NET.u] || 'Sin datos')}
+      <div class="nrow"><div><div class="big">${NET.ms ?? '–'}<span class="u">ms</span></div><div class="sub">respuesta ahora · media ${NET.med ?? '–'} ms</div></div>
+      ${v ? `<div><div class="big">${v[1]}<span class="u">↓</span> ${v[2]}<span class="u">↑</span></div><div class="sub">Mbit/s · medido ${day(v[0])} ${hm(v[0])}</div></div>` : '<div><div class="big">–</div><div class="sub">la velocidad se mide de madrugada</div></div>'}</div>
+      <div class="strip">${bars}</div><div class="ax">${axis}</div>`);
+  }
+  function wifiTile() {
+    const d = RED?.d || [];
+    const vis = d.filter((x) => showHidden || !x.h), on = vis.filter((x) => x.o), off = vis.filter((x) => !x.o), hid = d.filter((x) => x.h).length;
+    const nuevos = d.filter((x) => x.new && x.o && !x.h && !x.r).length;
+    const row = (x) => `<div class="dv${x.o ? '' : ' off'}${x.h ? ' hid' : ''}"><i class="dot${x.o ? '' : ' off'}"></i><div><b>${esc(x.n || 'Sin nombre')}${x.new && !x.r ? ' <em>nuevo</em>' : ''}</b><small>${esc(x.ip || '')}${x.o ? '' : ` · ${ago(x.u)}`}</small></div>
+      <button class="ib" data-dev="${esc(x.m)}" data-dn="${esc(x.r ? x.n : '')}" aria-label="Poner nombre" title="Poner nombre">${ico('pen')}</button><button class="ib" data-hide="${esc(x.m)}" data-h="${x.h ? 0 : 1}" aria-label="${x.h ? 'Mostrar' : 'Ocultar'}" title="${x.h ? 'Mostrar' : 'Ocultar'}">${ico(x.h ? 'eye' : 'eyeoff')}</button></div>`;
+    return tile('w2 wifi', 'Wifi de casa', RED ? `${on.length} conectado${on.length === 1 ? '' : 's'}${hid ? ` · ${hid} oculto${hid > 1 ? 's' : ''}` : ''}` : 'cada 5 min', rbtn('red', 'scan', 'Actualizar la lista'),
+      !RED ? '<p class="empty">Todavía no hay datos: el Mac mira la red cada 5 minutos.</p>'
+        : `${nuevos ? badge('warn', `${nuevos} nuevo${nuevos > 1 ? 's' : ''} en las últimas 24 h`) : ''}<div class="devs">${on.map(row).join('')}${off.length ? `<div class="dsep">desconectados</div>${off.map(row).join('')}` : ''}</div>
+        ${hid ? `<button class="linkb" data-act="hidden">${showHidden ? 'Esconder los ocultos' : `Ver los ocultos (${hid})`}</button>` : ''}`);
+  }
+  async function devAct(args, label) {
+    toast(`${label}…`);
+    try { const r = await send('red_ajusta', args); if (r.d) { RED = r; store.set('red', r); } render(); } catch (e) { toast(e.message); }
   }
 
   // ---------- limpiar el disco ----------
@@ -364,7 +388,9 @@
       S = await send('estado'); store.set('last', S);
       if (manual) toast('Actualizado');
       render();
-      try { CH = await send('canales'); store.set('canales', CH); } catch { /* el gráfico se queda con lo último */ }
+      for (const [c, set] of [['canales', (r) => { CH = r; }], ['internet', (r) => { NET = r; }], ['red', (r) => { RED = r; }]]) {
+        try { const r = await send(c); set(r); store.set(c, r); render(); } catch { /* se queda con lo último */ }
+      }
     } catch (e) { toast(e.message); }
     busy = false; $('#refresh').classList.remove('spin'); render();
     loadFeed();
@@ -399,9 +425,12 @@
       const r = await send(cmd, cmd === 'limpieza' ? { ids: [...clean.sel] } : flag === 'forzar' ? { forzar: true } : {});
       if (cmd === 'limpieza') { clean = null; if (S?.disco && r.libre) { S.disco.libre = r.libre; store.set('last', S); } }
       if (r.filas) { CH = r; store.set('canales', r); }
+      if (r.s && 'caido' in r) { NET = r; store.set('internet', r); }
+      if (r.d) { RED = r; store.set('red', r); }
+      if (r.copia && S) { S.copia = r.copia; store.set('last', S); }
       actResult = r;
       toast(r.texto);
-      if (cmd.startsWith('reinicia')) setTimeout(() => refresh(), 1500);
+      if (cmd.startsWith('reinicia')) setTimeout(() => refresh(), cmd === 'reinicia_agente' ? 16000 : 1500);
     } catch (e) { actResult = { ok: false, texto: e.message }; toast(e.message); }
     running.delete(cmd);
     render();
@@ -413,6 +442,9 @@
     const cb = tg.closest('[data-cmd]'); if (cb) { if (!cb.hasAttribute('data-confirm') || confirmed(cb)) run(cb); return; }
     disarm();
     if (tg.closest('#refresh')) refresh(true);
+    const hb = tg.closest('[data-hide]'); if (hb) { devAct({ m: hb.dataset.hide, oculto: hb.dataset.h === '1' }, hb.dataset.h === '1' ? 'Ocultando' : 'Mostrando'); return; }
+    const db = tg.closest('[data-dev]'); if (db) { const n = prompt('Nombre para este dispositivo (vacío = quitar el nombre):', db.dataset.dn || ''); if (n !== null) devAct({ m: db.dataset.dev, nombre: n }, 'Guardando el nombre'); return; }
+    if (tg.closest('[data-act="hidden"]')) { showHidden = !showHidden; render(); }
     if (tg.closest('[data-act="clean"]')) openClean();
     if (tg.closest('[data-act="clean-close"]')) { clean = null; render(); }
     if (tg.closest('[data-act="note-close"]')) { actResult = null; render(); }
