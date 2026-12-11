@@ -109,11 +109,12 @@ def plex_token():
         return None
 
 
-def plex(path, t):
-    r = urllib.request.Request('http://127.0.0.1:32400' + path, headers={
-        'Accept': 'application/json', 'X-Plex-Token': t['token'], 'X-Plex-Client-Identifier': t['cid'], 'X-Plex-Product': 'Casa'})
-    with urllib.request.urlopen(r, timeout=10) as f:
-        return json.load(f)
+def plex(path, t, method='GET'):
+    r = urllib.request.Request('http://127.0.0.1:32400' + path, method=method, headers={
+        'Accept': 'application/json', 'X-Plex-Token': t['token'], 'X-Plex-Client-Identifier': t['cid'], 'X-Plex-Product': 'MiHOME'})
+    with urllib.request.urlopen(r, timeout=20) as f:
+        body = f.read()
+        return json.loads(body) if body.strip() else {}
 
 
 def sintonizador():
@@ -219,7 +220,7 @@ def grabaciones():
             for it in plex(f"/library/sections/{d['key']}/all?type=4&sort=addedAt:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=5", t)['MediaContainer'].get('Metadata', []):
                 md = (it.get('Media') or [{}])[0]
                 m = re.match(r'^(✅|⚠️) Grabación (?:revisada|con fallos): ?(.*)$', it.get('summary') or '', re.M)
-                g['ultimas'].append({'t': (it.get('grandparentTitle') or '')[:70], 'ini': int(md.get('mediaGrabBeginsAt') or it.get('addedAt') or 0),
+                g['ultimas'].append({'rk': it.get('ratingKey'), 't': (it.get('grandparentTitle') or '')[:70], 'ini': int(md.get('mediaGrabBeginsAt') or it.get('addedAt') or 0),
                                      'dur': round((it.get('duration') or 0) / 1000), 'ok': (m.group(1) == '✅') if m else None,
                                      'fallo': (m.group(2)[:140] if m and m.group(1) != '✅' else ''), 'visto': bool(it.get('viewCount'))})
         g['ultimas'] = sorted(g['ultimas'], key=lambda x: x['ini'], reverse=True)[:5]
@@ -297,7 +298,36 @@ def prueba_iptv(args):
             'mbps': round(mbps, 1)}
 
 
-ORDENES = {'estado': lambda a: estado(), 'reinicia_threadfin': reinicia_threadfin, 'reinicia_plex': reinicia_plex,
+def borra_grabacion(args):
+    """Borra de Plex (y del disco) una grabación ya terminada. Solo grabaciones del DVR."""
+    rk = str(args.get('rk', ''))
+    if not rk.isdigit():
+        return {'texto': 'Grabación no válida', 'ok': False}
+    t = plex_token()
+    if not t:
+        return {'texto': 'Hace falta vincular el revisor con Plex', 'ok': False}
+    try:
+        it = plex(f'/library/metadata/{rk}', t)['MediaContainer']['Metadata'][0]
+    except Exception:
+        return {'texto': 'Esa grabación ya no está en Plex', 'ok': False}
+    me = (it.get('Media') or [{}])[0]
+    if it.get('type') != 'episode' or me.get('origin', 'dvr') != 'dvr':
+        return {'texto': 'Solo se pueden borrar grabaciones', 'ok': False}
+    if me.get('mediaGrabStatus', 'complete') != 'complete':
+        return {'texto': 'Se está grabando todavía', 'ok': False}
+    files = [p.get('file') for m in it.get('Media') or [] for p in m.get('Part') or [] if p.get('file')]
+    size = sum(os.path.getsize(f) for f in files if os.path.exists(f))
+    titulo = (it.get('grandparentTitle') or it.get('title') or '')[:70]
+    plex(f'/library/metadata/{rk}', t, 'DELETE')
+    fuera = espera(lambda: not any(os.path.exists(f) for f in files), 10)
+    log(f'grabación borrada: {rk} · {titulo}')
+    if not fuera:
+        return {'texto': f'Quitada de Plex, pero el archivo sigue en el disco: {titulo}', 'ok': False}
+    gb = f'{size / 1e9:.1f}'.replace('.', ',')
+    return {'texto': f'Borrada: {titulo} · {gb} GB liberados' if size >= 1e8 else f'Borrada: {titulo}', 'ok': True}
+
+
+ORDENES = {'borra_grabacion': borra_grabacion, 'estado': lambda a: estado(), 'reinicia_threadfin': reinicia_threadfin, 'reinicia_plex': reinicia_plex,
            'revisa_grabaciones': revisa_grabaciones, 'prueba_iptv': prueba_iptv}
 
 

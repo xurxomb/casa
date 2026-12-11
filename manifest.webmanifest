@@ -1,6 +1,6 @@
 {
-  "name": "Casa · servidor de casa",
-  "short_name": "Casa",
+  "name": "MiHOME · servidor de casa",
+  "short_name": "MiHOME",
   "description": "Estado del Mac servidor: Plex, Threadfin, IPTV, DNS, disco y grabaciones.",
   "start_url": "./",
   "scope": "./",

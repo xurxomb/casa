@@ -1,4 +1,4 @@
-/* Casa · panel del servidor de casa
+/* MiHOME · panel del servidor de casa
    El panel no habla directamente con el Mac: le deja órdenes cifradas en un tema de ntfy
    y lee las respuestas en otro. El Mac (mac/casa_agente.py) escucha y responde.
    La clave viaja solo en el enlace de emparejado (#s=…), que nunca llega a ningún servidor. */
@@ -28,7 +28,7 @@
     } catch { return false; }
   }
   if (location.hash.startsWith('#s=')) {
-    if (pairFrom(location.hash)) setTimeout(() => toast('Emparejado con el Mac'), 400);
+    if (pairFrom(location.hash)) setTimeout(() => toast('MiHOME emparejado con el Mac'), 400);
     history.replaceState(null, '', location.pathname);
   }
   let cfg = store.get('cfg');
@@ -77,7 +77,7 @@
   }
 
   // ---------- órdenes al Mac ----------
-  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3 };
+  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3 };
   const seen = new Set();
   async function send(cmd, args = {}) {
     const id = crypto.randomUUID();
@@ -124,6 +124,7 @@
     guide: '<rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.5v4M16 2.5v4M7.5 13.5h4M7.5 16.5h7"/>',
     mac: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M1.5 19.5h21"/>',
     restart: '<path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/>',
+    trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.9 12.2a1.5 1.5 0 0 0 1.5 1.3h6.2a1.5 1.5 0 0 0 1.5-1.3L17.5 7M10 11v6M14 11v6"/>',
     scan: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M7 12h10"/>',
     test: '<path d="M5 19l4-9 4 6 3-4 3 7"/><circle cx="17.5" cy="5.5" r="2"/>',
     rec: '<rect x="2.5" y="5.5" width="14" height="13" rx="3"/><path d="M16.5 10.5l5-3v9l-5-3"/>',
@@ -200,7 +201,7 @@
         <div class="recs">
           ${now.map((r) => `<div class="rec"><span class="ic on"><span class="live-dot" style="margin:0"></span></span><div><b>${esc(r.t)}</b><small>Grabando · canal ${esc(r.ch)}</small></div><span class="tm">hasta ${hm(r.fin)}</span></div>`).join('')}
           ${next.length ? `<div class="sub">Próximas</div>` + next.map((r) => `<div class="rec"><span class="ic">${ico('guide')}</span><div><b>${esc(r.t)}</b><small>canal ${esc(r.ch)}${r.st === 'error' ? ' · <span style="color:var(--bad)">choca con otra</span>' : ''}</small></div><span class="tm">${day(r.ini)} ${hm(r.ini)}</span></div>`).join('') : ''}
-          ${(s.grab.ultimas || []).length ? `<div class="sub">Últimas</div>` + s.grab.ultimas.map((r) => `<div class="rec"><span class="ic ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : ''}">${r.ok === true ? '✓' : r.ok === false ? '!' : '·'}</span><div><b>${esc(r.t)}</b><small>${r.ok === true ? 'revisada: bien' : r.ok === false ? '' : 'sin revisar'}${r.visto ? ' · vista' : ''}${r.dur ? ` · ${dur(r.dur)}` : ''}</small>${r.fallo ? `<small class="why">${esc(r.fallo)}</small>` : ''}</div><span class="tm">${r.ini ? `${day(r.ini)}` : ''}</span></div>`).join('') : ''}
+          ${(s.grab.ultimas || []).length ? `<div class="sub">Últimas</div>` + s.grab.ultimas.map((r) => `<div class="rec"><span class="ic ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : ''}">${r.ok === true ? '✓' : r.ok === false ? '!' : '·'}</span><div><b>${esc(r.t)}</b><small>${r.ok === true ? 'revisada: bien' : r.ok === false ? '' : 'sin revisar'}${r.visto ? ' · vista' : ''}${r.dur ? ` · ${dur(r.dur)}` : ''}</small>${r.fallo ? `<small class="why">${esc(r.fallo)}</small>` : ''}</div><span class="tm">${r.ini ? `${day(r.ini)}` : ''}</span>${r.rk ? `<button class="del" data-del="${esc(r.rk)}" aria-label="Borrar grabación">${ico('trash')}<span>¿Borrar?</span></button>` : ''}</div>`).join('') : ''}
           ${!now.length && !next.length && !(s.grab.ultimas || []).length ? `<p class="empty">${s.grab.vinculado ? 'No hay grabaciones programadas ni hechas.' : 'Vincula el revisor de grabaciones con Plex para ver aquí las programadas.'}</p>` : ''}
         </div>
       </section>
@@ -275,11 +276,35 @@
 
   document.addEventListener('click', (e) => {
     if (e.target.closest('#refresh')) refresh(true);
+    const del = e.target.closest('[data-del]'); if (del) delRec(del);
     if (e.target.closest('[data-act="paste"]')) pastePair();
     if (e.target.closest('[data-act="unpair"]') && confirm('¿Desemparejar este dispositivo? Necesitarás el enlace del Mac para volver a usar el panel.')) {
       store.set('cfg', null); store.set('last', null); location.reload();
     }
   });
+
+  // ---------- borrar una grabación: un toque arma la papelera, el segundo la borra ----------
+  let delT = null;
+  async function delRec(btn) {
+    const rk = btn.dataset.del;
+    if (btn.classList.contains('busy')) return;
+    if (!btn.classList.contains('armed')) {
+      document.querySelectorAll('.del.armed').forEach((b) => b.classList.remove('armed'));
+      btn.classList.add('armed'); navigator.vibrate?.(8);
+      clearTimeout(delT); delT = setTimeout(() => btn.classList.remove('armed'), 4000);
+      return;
+    }
+    clearTimeout(delT);
+    btn.classList.remove('armed'); btn.classList.add('busy');
+    btn.closest('.rec').classList.add('going');
+    toast('Borrando…');
+    try {
+      const r = await send('borra_grabacion', { rk });
+      toast(r.texto);
+      if (r.ok && S?.grab?.ultimas) { S.grab.ultimas = S.grab.ultimas.filter((x) => String(x.rk) !== rk); store.set('last', S); }
+    } catch (e) { toast(e.message); }
+    render();
+  }
 
   // ---------- emparejar pegando el enlace (sirve también en la app instalada) ----------
   function pairDone(ok) {

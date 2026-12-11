@@ -1,4 +1,4 @@
-# Casa 🏠
+# MiHOME 🏠
 
 Panel del Mac que hace de servidor en casa: Plex, Threadfin, IPTV, AdGuard, disco, energía, guía y grabaciones, con botones para arreglar lo típico desde el móvil, estés donde estés.
 
