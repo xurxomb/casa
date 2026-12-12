@@ -7,6 +7,10 @@
   const NTFY = 'https://ntfy.sh';
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // calidad real (resolución y bitrate del vídeo) y rapidez: lo que tarda en empezar a llegar (mediana de 24 h)
+  const coma = (n) => String(n).replace('.', ',');
+  const chInfo = (f) => [f.r, f.b != null ? `${coma(f.b)} Mbit/s` : null, f.f != null ? `responde ${coma(f.f)} s` : null,
+    f.x != null && f.x < 3 ? 'llega justo' : null].filter(Boolean).map((t) => esc(t).replace(/ /g, '\u00a0')).join(' · ');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const store = {
     get: (k, d = null) => { try { return JSON.parse(localStorage.getItem('casa.' + k)) ?? d; } catch { return d; } },
@@ -281,7 +285,7 @@
         `${badge(chLvl || 'warn', !row || !row.u ? 'Sin comprobar todavía' : row.u === 'o' ? 'Está emitiendo' : row.u === 'l' ? 'Emite, pero lento' : 'No emite: da el relleno')}
         ${vs ? `<div class="vs">${side(vs.h, 'h')}<div class="vs-m"><span>${esc(hm(Date.parse(vs.d) / 1000))}</span><em>${esc(nx.chn || `canal ${nx.ch}`)}</em></div>${side(vs.a, 'a')}</div>`
           : `<div class="big">${esc(String(nx.ch))}<span class="u">canal</span></div>`}
-        <div class="sub">${row ? `${esc(row.g === 'Próximas grabaciones' ? (row.nom || row.v) : `${row.g} ${row.v}`)}${okp != null ? ` · ${okp} % bien en 24 h` : ''}${row.u === 'o' || row.u === 'l' ? ` · ${String(row.m).replace('.', ',')} Mbit/s` : ''}` : 'El Mac lo vigilará en cuanto falten menos de 24 h'}</div>
+        <div class="sub">${row ? `${esc(row.g === 'Próximas grabaciones' ? (row.nom || row.v) : `${row.g} ${row.v}`)}${okp != null ? ` · ${okp} % bien en 24 h` : ''}${row.r ? ` · ${esc(row.r)}${row.b != null ? ` a ${coma(row.b)} Mbit/s` : ''}` : ''}` : 'El Mac lo vigilará en cuanto falten menos de 24 h'}</div>
         ${row ? `<div class="strip mini-strip">${[...row.s].map((c) => `<i class="c-${c === '.' ? 'e' : c}"></i>`).join('')}</div>` : ''}`);
 
 
@@ -294,7 +298,7 @@
   }
 
   // ---------- canales LaLiga: gráfico de las últimas 24 h ----------
-  const STN = { o: 'va bien', n: 'vídeo negro de relleno', x: 'caído', l: 'muy lento', s: 'sin comprobar: sintonizador en uso', '.': 'sin datos' };
+  const STN = { o: 'va bien', n: 'vídeo negro de relleno', x: 'caído', l: 'llega justo o lento', s: 'sin comprobar: sintonizador en uso', '.': 'sin datos' };
   function chanTile() {
     const head = (sub) => `<div class="th"><h3>Canales LaLiga<small>${sub}</small></h3>${rbtn('comprueba_canales', 'scan', 'Comprobar los canales ahora')}</div>`;
     if (!CH?.filas) return `<article class="tile w4 chans">${head('cada 15 min · últimas 24 h')}<p class="empty">Todavía no hay datos: el Mac comprueba los canales cada 15 minutos.</p></article>`;
@@ -304,7 +308,7 @@
       const bars = [...f.s].map((c, j) => `<i class="c-${c === '.' ? 'e' : c}" title="${hm(CH.ini + j * CH.paso)} · ${STN[c]}"></i>`).join('');
       const first = i === 0 || CH.filas[i - 1].g !== f.g;
       return `${first ? `<div class="cg">${esc(f.g)}</div>` : ''}<div class="cr"><b>${esc(f.v)}</b><div class="strip">${bars}</div>
-        <div class="cs"><span class="st c-${f.u || 'e'}">${f.u ? STN[f.u].split(':')[0].toUpperCase() : '—'}</span><small>${f.u === 'o' || f.u === 'l' ? `${String(f.m).replace('.', ',')} Mbit/s · ` : ''}${pct == null ? '' : `${pct} % bien`}</small></div></div>`;
+        <div class="cs"><span class="st c-${f.u || 'e'}">${f.u ? STN[f.u].split(':')[0].toUpperCase() : '—'}</span><small>${pct == null ? '' : `${pct} % bien`}</small>${chInfo(f) ? `<small class="ci">${chInfo(f)}</small>` : ''}</div></div>`;
     }).join('');
     const axis = [0, 6, 12, 18, 24].map((h) => `<span>${h === 24 ? 'ahora' : hm(CH.ini + h * 3600)}</span>`).join('');
     const caidos = CH.filas.filter((f) => f.u === 'n' || f.u === 'x');
@@ -312,7 +316,8 @@
     return `<article class="tile w4 chans">${head(`cada 15 min · últimas 24 h${ct}${CH.filas[0]?.t ? ` · última ${ago(Math.max(...CH.filas.map((f) => f.t || 0)))}` : ''}`)}
       ${badge(caidos.length ? 'warn' : 'ok', caidos.length ? `Ahora no van: ${caidos.map((f) => `${f.g.split(' ')[0]} ${f.v}`).join(', ')}` : 'Todas las variantes van bien')}
       <div class="chart">${rows}<div class="cr axis"><b></b><div class="ax">${axis}</div><div></div></div></div>
-      <div class="legend"><span><i></i>Va bien</span><span><i class="r"></i>Vídeo negro</span><span><i class="x"></i>Caído</span><span><i class="y"></i>Lento</span><span><i class="d"></i>Sin comprobar</span></div></article>`;
+      <div class="legend"><span><i></i>Va bien</span><span><i class="r"></i>Vídeo negro</span><span><i class="x"></i>Caído</span><span><i class="y"></i>Justo o lento</span><span><i class="d"></i>Sin comprobar</span></div>
+      <p class="chan-note">Resolución y Mbit/s son la calidad real del vídeo. «Responde» es lo que tarda en empezar a llegar la imagen (mediana de 24 h): cuanto menos, mejor.</p></article>`;
   }
 
   // ---------- internet y wifi ----------

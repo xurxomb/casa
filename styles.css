@@ -259,8 +259,9 @@ body.unpaired .tools, body.unpaired .link { display: none; }
 .c-s { background: rgba(255, 225, 200, .24) !important; color: var(--t3); }
 .c-e { color: var(--t3); }
 .cs { display: grid; gap: 2px; text-align: right; }
-.cs .st { font: 600 12.5px var(--mono); background: none !important; }
-.cs small { color: var(--t3); font: 12px var(--mono); }
+.cs .st { font: 600 12.5px var(--mono); background: none !important; white-space: nowrap; }
+.cs small { color: var(--t3); font: 12px/1.35 var(--mono); }
+.chan-note { margin: 10px 0 0; color: var(--t3); font-size: 12.5px; line-height: 1.45; }
 .axis .ax { display: flex; justify-content: space-between; color: var(--t3); font: 11.5px var(--mono); }
 .chans .legend { flex-wrap: wrap; justify-content: flex-start; gap: 8px 18px; }
 .legend i.r { background: var(--bad); } .legend i.x { background: repeating-linear-gradient(0deg, var(--bad) 0 2px, transparent 2px 4px); } .legend i.y { background: var(--warn); }
@@ -274,6 +275,8 @@ body.unpaired .tools, body.unpaired .link { display: none; }
 @media (max-width: 640px) {
   .cr { grid-template-columns: 56px minmax(0, 1fr); gap: 10px; }
   .cr .cs { grid-column: 2; text-align: left; display: flex; gap: 10px; align-items: baseline; margin-top: -2px; }
+  .cr .cs { flex-wrap: wrap; row-gap: 1px; }
+  .cr .cs .ci { flex-basis: 100%; font-size: 11.5px; }
   .strip { height: 24px; gap: 1px; }
   .axis > div:last-child { display: none; }
 }

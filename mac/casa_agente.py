@@ -578,34 +578,60 @@ def _guarda_hist(h):
     os.replace(tmp, CANALES)
 
 
+def _calidad(buf):
+    """resolución, bitrate real y códec del trozo descargado (sin abrir otra conexión)"""
+    try:
+        cmd = ['/opt/homebrew/bin/ffprobe', '-v', 'error', '-probesize', '5000000', '-analyzeduration', '5000000', '-select_streams', 'v:0']
+        st = json.loads(subprocess.run(cmd + ['-show_entries', 'stream=codec_name,height,field_order,r_frame_rate', '-of', 'json', '-i', 'pipe:0'],
+                                       input=buf, capture_output=True, timeout=15).stdout)['streams'][0]
+        pts = [float(x) for x in subprocess.run(cmd + ['-show_entries', 'packet=pts_time', '-of', 'csv=p=0', '-i', 'pipe:0'],
+                                                 input=buf, capture_output=True, timeout=15).stdout.decode().split() if x not in ('', 'N/A')]
+    except Exception:
+        return None
+    dur = max(pts) - min(pts) if len(pts) > 2 else 0
+    a, b = (st.get('r_frame_rate') or '0/1').split('/')
+    fps = float(a) / max(1, float(b))
+    entrelazado = st.get('field_order') in ('tt', 'bb', 'tb', 'bt')
+    alto = st.get('height') or 0
+    r = f"{alto}{'i' if entrelazado else 'p'}{'50' if fps >= 48 and not entrelazado else ''}" if alto else None
+    return {'r': r, 'c': (st.get('codec_name') or '').upper(), 'b': round(len(buf) * 8 / dur / 1e6, 1) if dur > .5 else None, 'dur': dur}
+
+
 def _sonda(url, relleno):
-    """estado de una variante: o = va bien · n = vídeo negro de relleno · x = caído · l = muy lento"""
+    """estado de una variante: o = va bien · n = vídeo negro de relleno · x = caído · l = llega justo o muy lento
+    devuelve (estado, Mbit/s de descarga, segundos hasta el primer dato, huella del relleno, calidad)"""
     t0 = time.time()
     try:
         r = urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': UA}), timeout=10)
     except Exception:
-        return 'x', 0, None, None
+        return 'x', 0, None, None, None
     try:
         host = urllib.parse.urlparse(r.geturl()).hostname
-        first = None; n = 0; huella = None
-        while n < 384 * 1024 and time.time() - t0 < 6:
+        first = None; buf = bytearray(); huella = None
+        while len(buf) < 1536 * 1024 and time.time() - t0 < 6:
             b = r.read(65536)
             if not b:
                 break
             if first is None:
                 first = time.time() - t0
                 huella = hashlib.sha1(b[:4096]).hexdigest()[:12]
-            n += len(b)
+            buf += b
     except Exception:
-        return 'x', 0, None, None
+        return 'x', 0, None, None, None
     finally:
         r.close()
-    mbps = round(n * 8 / max(.1, time.time() - t0) / 1e6, 1)
+    total = max(.1, time.time() - t0)
+    mbps = round(len(buf) * 8 / total / 1e6, 1)
     if host == RELLENO_HOST or (huella and huella in relleno):
-        return 'n', mbps, first, huella if host == RELLENO_HOST else None
-    if not n:
-        return 'x', 0, None, None
-    return ('l' if mbps < 1 or (first or 9) > 5 else 'o'), mbps, round(first or 0, 2), None
+        return 'n', mbps, first, huella if host == RELLENO_HOST else None, None
+    if not buf:
+        return 'x', 0, None, None, None
+    cal = _calidad(bytes(buf))
+    # margen: cuántos segundos de vídeo llegan por cada segundo de espera (por debajo de 1,5 va justo y se puede cortar)
+    if cal and cal['dur']:
+        cal['x'] = round(cal['dur'] / max(.05, total - (first or 0)), 1)
+    justo = cal and cal.get('x') is not None and cal['x'] < 1.5
+    return ('l' if justo or (first or 9) > 5 or mbps < 1 else 'o'), mbps, round(first or 0, 2), None, cal
 
 
 def _ocupado_por_plex():
@@ -641,10 +667,12 @@ def comprueba_canales(args=None):
         for _, _, sid in lista:
             if sid not in urls:
                 continue
-            st, mbps, _, huella = _sonda(urls[sid], relleno)
+            st, mbps, first, huella, cal = _sonda(urls[sid], relleno)
             if huella:
                 relleno.add(huella)
-            h['muestras'].append([int(time.time()), sid, st, mbps])
+            h['muestras'].append([int(time.time()), sid, st, mbps, first])
+            if cal:
+                h.setdefault('calidad', {})[sid] = {k: cal.get(k) for k in ('r', 'c', 'b', 'x')}
             time.sleep(1.5)
         h['relleno'] = sorted(relleno)[-10:]
         _guarda_hist(h)
@@ -664,7 +692,9 @@ def canales(args=None):
     for g, v, sid in _vigilados():
         tira = ['.'] * 96
         ult = None
-        for t, s_, st, mbps in h['muestras']:
+        resp = []
+        for m in h['muestras']:
+            t, s_, st, mbps = m[:4]
             if s_ != sid or t < ini:
                 continue
             i = (t - ini) // PASO
@@ -673,7 +703,12 @@ def canales(args=None):
                 tira[i] = st
             if not ult or t >= ult[0]:
                 ult = (t, st, mbps)
-        filas.append({'g': g, 'v': v, 's': ''.join(tira), 'u': ult[1] if ult else None, 'm': ult[2] if ult else None, 't': ult[0] if ult else None,
+            if len(m) > 4 and m[4] is not None and st in 'ol':
+                resp.append(m[4])
+        cal = h.get('calidad', {}).get(sid) or {}
+        resp.sort()
+        filas.append({'r': cal.get('r'), 'c': cal.get('c'), 'b': cal.get('b'), 'x': cal.get('x'),
+                      'f': round(resp[len(resp) // 2], 1) if resp else None,'g': g, 'v': v, 's': ''.join(tira), 'u': ult[1] if ult else None, 'm': ult[2] if ult else None, 't': ult[0] if ult else None,
                       'ch': num.get(sid, (None,))[0], 'nom': num.get(sid, (None, None))[1]})
     return {'ini': ini, 'paso': PASO, 'filas': filas}
 
