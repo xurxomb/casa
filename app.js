@@ -81,7 +81,7 @@
   }
 
   // ---------- órdenes al Mac ----------
-  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3, canales: 25e3, comprueba_canales: 100e3, internet: 25e3, velocidad: 120e3, red: 25e3, red_ajusta: 25e3, copia: 300e3, reinicia_agente: 25e3, actualiza_guia: 25e3 };
+  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3, canales: 25e3, comprueba_canales: 100e3, internet: 25e3, velocidad: 120e3, red: 25e3, red_ajusta: 25e3, copia: 300e3, reinicia_agente: 25e3, actualiza_guia: 25e3, salud: 220e3, sensores: 25e3, sensor_nombre: 25e3 };
   const seen = new Set();
   async function send(cmd, args = {}) {
     const id = crypto.randomUUID();
@@ -148,6 +148,13 @@
     eyeoff: '<path d="M3 3l18 18M10.6 5.6A10 10 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.1 3.9M6.6 6.6C3.7 8.4 2 12 2 12s3.6 6.5 10 6.5c1.6 0 3-.4 4.3-1"/><path d="M9.9 9.9a2.8 2.8 0 0 0 4 4"/>',
     pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
     save: '<path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
+    repeat: '<path d="M4 11V9.5A3.5 3.5 0 0 1 7.5 6H19M16 3l3 3-3 3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H5M8 21l-3-3 3-3"/>',
+    thermo: '<path d="M10 4.5a2 2 0 0 1 4 0v9.3a4 4 0 1 1-4 0z"/><path d="M12 10v6.5"/>',
+    battery: '<rect x="2.5" y="7" width="17" height="10" rx="2.5"/><path d="M21.5 10.5v3M6 10.5v3M9.5 10.5v3"/>',
+    chip: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21"/>',
+    memory: '<rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="M7 10.5v3M11 10.5v3M15 10.5v3M6 17v2.5M18 17v2.5"/>',
+    update: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4.5 16.5v2a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-2"/>',
+    drop: '<path d="M12 3.5s6 6.3 6 10.5a6 6 0 0 1-12 0c0-4.2 6-10.5 6-10.5z"/>',
     link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   };
   const ico = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
@@ -165,6 +172,9 @@
     if (!s.energia.despierto) p.push(['warn', 'El Mac se dormirá al cerrar la tapa']);
     if (s.guia.ultima && Date.now() - Date.parse(s.guia.ultima.replace(' ', 'T')) > 26 * 36e5) p.push(['warn', `La guía no se actualiza desde ${s.guia.ultima}`]);
     if (s.iptv.cortes_hoy >= 3) p.push(['warn', `El IPTV se ha cortado ${s.iptv.cortes_hoy} veces hoy`]);
+    if (SAL?.bat?.cap && SAL.bat.cap < 80) p.push(['warn', `La batería del Mac ha bajado al ${SAL.bat.cap} % de su capacidad`]);
+    if (SAL?.temp?.chip > 90) p.push(['warn', `El chip del Mac está a ${Math.round(SAL.temp.chip)} °C`]);
+    if (SAL?.smart && SAL.smart !== 'Verified') p.push(['bad', `El disco del Mac da un aviso SMART: ${SAL.smart}`]);
     const lastBad = (s.grab.ultimas || []).find((r) => r.ok === false);
     if (lastBad) p.push(['warn', `Grabación con fallos: ${lastBad.t}`]);
     return p;
@@ -190,7 +200,7 @@
     return dd === 0 ? 'hoy' : dd === 1 ? 'mañana' : d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' }); };
 
   // ---------- pintar ----------
-  let S = store.get('last'), CH = store.get('canales'), NET = store.get('internet'), RED = store.get('red'), showHidden = false, busy = false, actResult = null, feed = null, animated = false;
+  let S = store.get('last'), CH = store.get('canales'), NET = store.get('internet'), RED = store.get('red'), SAL = store.get('salud'), SEN = store.get('sensores'), showHidden = false, busy = false, actResult = null, feed = null, animated = false;
   const running = new Set();   // órdenes enviadas que aún esperan respuesta (evita mandarlas dos veces)
   const COMP = [[/champions/i, 'Champions'], [/europa league/i, 'Europa League'], [/hypermotion/i, 'LaLiga Hypermotion'], [/laliga|la liga/i, 'LaLiga'], [/prensa/i, 'Rueda de prensa'], [/f1|fórmula/i, 'Fórmula 1']];
   function parseRec(t = '') {
@@ -288,15 +298,86 @@
         ${vs ? `<div class="vs">${side(vs.h, 'h')}<div class="vs-m"><span>${esc(hm(Date.parse(vs.d) / 1000))}</span><em>${esc(nx.chn || `canal ${nx.ch}`)}</em></div>${side(vs.a, 'a')}</div>`
           : `<div class="big">${esc(String(nx.ch))}<span class="u">canal</span></div>`}
         <div class="sub">${row ? `${esc(row.g === 'Próximas grabaciones' ? (row.nom || row.v) : `${row.g} ${row.v}`)}${okp != null ? ` · ${okp} % bien en 24 h` : ''}${row.r ? ` · ${esc(row.r)}${row.b != null ? ` a ${coma(row.b)} Mbit/s` : ''}` : ''}` : 'El Mac lo vigilará en cuanto falten menos de 24 h'}</div>
-        ${row ? `<div class="strip mini-strip">${[...row.s].map((c) => `<i class="c-${c === '.' ? 'e' : c}"></i>`).join('')}</div>` : ''}`);
+        ${row ? `<div class="strip mini-strip">${[...row.s].map((c) => `<i class="c-${c === '.' ? 'e' : c}"></i>`).join('')}</div>` : ''}
+        ${rsvLine(nx)}`);
 
 
     app.innerHTML = `
       ${actResult ? `<div class="note ${actResult.ok ? 'ok' : 'bad'}"><span>${esc(actResult.texto)}</span>${actResult.ocupado ? `<button class="pill" data-cmd="reinicia_plex:forzar" data-label="Reiniciar Plex igualmente" data-confirm>Reiniciar igualmente</button>` : ''}<button class="x" data-act="note-close" aria-label="Cerrar">✕</button></div>` : ''}
       ${clean ? cleanHtml() : ''}
-      <section class="bento">${status}${disk}${recs}${chanTile()}${nexts}${nextCh}${netTile()}${wifiTile()}</section>
-      ${cfg.v ? `<section class="tile w4 feed"><div class="th"><h3>Avisos de vigilancia<small>últimas 12 h</small></h3></div><div class="list" id="feed">${feedHtml()}</div></section>` : ''}`;
+      <section class="bento">${status}${disk}${recs}${chanTile()}${nexts}${nextCh}${netTile()}${wifiTile()}${sensTile()}${saludTile()}</section>
+      ${cfg.v ? `<section class="tile w4 feed"><div class="th"><h3>Avisos al móvil<small>últimas 12 h · grabaciones, canales, wifi y servidor</small></h3></div><div class="list" id="feed">${feedHtml()}</div></section>` : ''}`;
     updateSub();
+  }
+
+  // canal de reserva: lo que el Mac ha cambiado o cambiaría si el canal falla 30 min antes
+  function rsvLine(nx) {
+    if (nx.st === 'inprogress') return '';
+    const c = (S.grab.reserva || []).find((x) => x.ini === nx.ini && String(x.a) === String(nx.ch));
+    if (c) return `<div class="rsv done">${ico('repeat')}<span>Cambiado a las ${hm(c.cambio)} de ${esc(c.den)} a ${esc(c.an)}: ${c.motivo === 'n' ? 'daba vídeo negro' : 'no respondía'}.${c.ok ? '' : ' Plex aún no lo refleja.'}</span></div>`;
+    if (nx.alt?.length) return `<div class="rsv">${ico('repeat')}<span>Reserva: si 30 min antes no emite, pasa solo a ${nx.alt.map(esc).join(' o ')}.</span></div>`;
+    return nx.alt ? `<div class="rsv mute">${ico('repeat')}<span>Sin reserva: ningún otro canal da este partido.</span></div>` : '';
+  }
+
+  // curva de 24 h (franjas de 15 min; los huecos se quedan en blanco)
+  function spark(vals, cls = '') {
+    const pts = vals.map((v, i) => (v == null ? null : [i, v])).filter(Boolean);
+    if (pts.length < 2) return `<div class="spark-e">la curva aparece en cuanto haya datos de un rato</div>`;
+    const lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1])), span = Math.max(1e-9, hi - lo) || 1;
+    let d = '', prev = -2;
+    for (const [i, v] of pts) { d += `${i === prev + 1 ? 'L' : 'M'}${(i + .5).toFixed(1)} ${(26 - (hi === lo ? .5 : (v - lo) / span) * 22).toFixed(1)}`; prev = i; }
+    return `<svg class="spark ${cls}" viewBox="0 0 96 28" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"/></svg>`;
+  }
+  const axis24 = (ini) => `<div class="ax">${[0, 6, 12, 18, 24].map((h) => `<span>${h === 24 ? 'ahora' : hm(ini + h * 3600)}</span>`).join('')}</div>`;
+  const grados = (v, dec = 1) => `${coma(Math.round(v * 10 ** dec) / 10 ** dec)}<span class="u">°C</span>`;
+
+  // ---------- salud del Mac ----------
+  function saludTile() {
+    const h = SAL, btn = rbtn('salud:buscar', 'update', 'Buscar actualizaciones de macOS ahora');
+    if (!h) return tile('w2 health', 'Salud del Mac', 'batería, temperatura y sistema', btn, '<p class="empty">Todavía no hay datos: llegan con la próxima actualización.</p>');
+    const b = h.bat || {}, t = h.temp || {};
+    const avisos = [b.cap && b.cap < 80 && 'batería gastada', t.chip > 90 && 'chip muy caliente', h.term !== 'ok' && 'el Mac se frena por calor', h.smart && h.smart !== 'Verified' && 'aviso del disco'].filter(Boolean);
+    const upd = h.upd || [];
+    const lv = avisos.length ? 'warn' : 'ok';
+    const sv = (ic, name, sub, cls, val) => `<div class="sv"><span class="si">${ico(ic)}</span><div><b>${name}</b><small>${sub}</small></div><span class="sval ${cls}">${val}</span><span></span></div>`;
+    return tile(`w2 health ${avisos.length ? '' : ''}`, 'Salud del Mac', `macOS ${esc(h.macos || '')}`, btn,
+      `${badge(lv, avisos.length ? `Ojo: ${avisos.join(', ')}` : 'Todo sano')}
+      <div class="hstats">
+        <div class="mini"><small>${ico('battery')}Batería</small><b>${b.cap ?? '–'}<span class="u">%</span></b><em>${b.cic != null ? `${b.cic} ciclos` : ''}${b.est ? ` · ${b.est === 'Good' ? 'bien' : esc(b.est)}` : ''}</em></div>
+        <div class="mini"><small>${ico('chip')}Chip</small><b>${t.chip != null ? grados(t.chip, 0) : '–'}</b><em>${h.tmax != null ? `máx. ${h.tmax}\u00a0°C en 24\u00a0h` : ''}</em></div>
+        <div class="mini"><small>${ico('memory')}Memoria</small><b>${h.mem ?? '–'}<span class="u">%</span></b><em>libre</em></div>
+      </div>
+      <div class="sparkw">${spark(h.serie || [], 'heat')}${axis24(h.ini)}</div>
+      <div class="svc">
+        ${sv('thermo', 'Temperaturas', `batería ${t.bateria != null ? `${coma(Math.round(t.bateria))} °C` : '–'} · disco ${t.ssd != null ? `${coma(Math.round(t.ssd))} °C` : '–'}`, h.term === 'ok' ? 'ok' : 'warn', h.term === 'ok' ? 'normal' : 'frenado')}
+        ${sv('disk', 'Disco interno', 'estado SMART', h.smart === 'Verified' ? 'ok' : 'bad', h.smart === 'Verified' ? 'sano' : esc(h.smart || '–'))}
+        ${sv('update', 'Actualizaciones', upd.length ? upd.map(esc).join(' · ') : h.upd_ts ? `mirado ${day(h.upd_ts)} ${hm(h.upd_ts)}` : 'se mira cada mañana', upd.length ? 'warn' : h.upd ? 'ok' : '', upd.length ? `${upd.length} pendiente${upd.length > 1 ? 's' : ''}` : h.upd ? 'al día' : '–')}
+        ${sv('save', 'Time Machine', h.tm ? `última copia ${day(h.tm)} ${hm(h.tm)}` : 'sin configurar · la copia de MiHOME se hace cada noche', h.tm ? 'ok' : '', h.tm ? 'activa' : 'no')}
+      </div>`);
+  }
+
+  // ---------- sensores Qingping ----------
+  function sensTile() {
+    const d = SEN, ss = d?.s || [];
+    const sub = ss.length ? `${ss.length} sensor${ss.length > 1 ? 'es' : ''} Qingping · cada 5 min` : 'Qingping · cada 5 min';
+    const btn = rbtn('sensores', 'scan', 'Actualizar los sensores');
+    let msg = '';
+    if (!d || !d.estado) msg = 'Esperando la primera lectura del Mac.';
+    else if (d.estado === 'sin_permiso' || d.estado === 'desconocido') msg = 'El Mac necesita permiso de Bluetooth: en el Mac, acepta el aviso de «Casa Qingping» o actívalo en Ajustes del Sistema › Privacidad y seguridad › Bluetooth.';
+    else if (d.estado === 'apagado') msg = 'El Bluetooth del Mac está apagado.';
+    else if (!ss.length) msg = 'No encuentro los sensores: tienen que estar a unos metros del Mac.';
+    const viejo = (x) => Date.now() / 1000 - x.u > 1800;
+    const row = (x, i) => `<div class="sn${viejo(x) ? ' off' : ''}"><div class="snh"><b>${esc(x.n || `Sensor ${i + 1}`)}</b><button class="ib" data-sens="${esc(x.m)}" data-sn="${esc(x.n || '')}" aria-label="Poner nombre" title="Poner nombre">${ico('pen')}</button></div>
+      <div class="snv"><span class="tv">${grados(x.t)}</span><span class="hum">${ico('drop')}${x.h != null ? Math.round(x.h) : '–'}<span class="u">%</span></span></div>
+      <div class="sns-c">${spark((x.st || []).map((v) => (v == null ? null : v / 10)), 'cool')}</div>
+      <small>mín. ${coma(x.lo)} · máx. ${coma(x.hi)} °C${x.b != null ? ` · batería ${x.b} %` : ''} · ${ago(x.u)}</small></div>`;
+    return tile('w2 sens', 'Temperatura y humedad', sub, btn,
+      `${msg ? `${badge('warn', ss.length ? 'Sin datos nuevos' : 'Sin sensores')}<p class="empty">${esc(msg)}</p>` : ''}
+      ${ss.length ? `<div class="sns">${ss.map(row).join('')}</div>${axis24(d.ini)}` : ''}`);
+  }
+  async function sensAct(args) {
+    toast('Guardando el nombre…');
+    try { const r = await send('sensor_nombre', args); if (r.s) { SEN = r; store.set('sensores', r); } render(); } catch (e) { toast(e.message); }
   }
 
   // ---------- canales LaLiga: gráfico de las últimas 24 h ----------
@@ -395,7 +476,7 @@
       S = await send('estado'); store.set('last', S);
       if (manual) toast('Actualizado');
       render();
-      for (const [c, set] of [['canales', (r) => { CH = r; }], ['internet', (r) => { NET = r; }], ['red', (r) => { RED = r; }]]) {
+      for (const [c, set] of [['canales', (r) => { CH = r; }], ['internet', (r) => { NET = r; }], ['red', (r) => { RED = r; }], ['salud', (r) => { SAL = r; }], ['sensores', (r) => { SEN = r; }]]) {
         try { const r = await send(c); set(r); store.set(c, r); render(); } catch { /* se queda con lo último */ }
       }
     } catch (e) { toast(e.message); }
@@ -429,11 +510,12 @@
     running.add(cmd); btn.classList.add('busy');
     toast(`${btn.dataset.label}…`);
     try {
-      const r = await send(cmd, cmd === 'limpieza' ? { ids: [...clean.sel] } : flag === 'forzar' ? { forzar: true } : {});
+      const r = await send(cmd, cmd === 'limpieza' ? { ids: [...clean.sel] } : flag ? { [flag]: true } : {});
       if (cmd === 'limpieza') { clean = null; if (S?.disco && r.libre) { S.disco.libre = r.libre; store.set('last', S); } }
       if (r.filas) { CH = r; store.set('canales', r); }
       if (r.s && 'caido' in r) { NET = r; store.set('internet', r); }
       if (r.d) { RED = r; store.set('red', r); }
+      if (cmd === 'salud') { SAL = r; store.set('salud', r); }
       if (r.copia && S) { S.copia = r.copia; store.set('last', S); }
       actResult = r;
       toast(r.texto);
@@ -450,6 +532,7 @@
     disarm();
     if (tg.closest('#refresh')) refresh(true);
     const hb = tg.closest('[data-hide]'); if (hb) { devAct({ m: hb.dataset.hide, oculto: hb.dataset.h === '1' }, hb.dataset.h === '1' ? 'Ocultando' : 'Mostrando'); return; }
+    const sb = tg.closest('[data-sens]'); if (sb) { const n = prompt('Nombre para este sensor (p. ej. Salón):', sb.dataset.sn || ''); if (n !== null) sensAct({ m: sb.dataset.sens, nombre: n }); return; }
     const db = tg.closest('[data-dev]'); if (db) { const n = prompt('Nombre para este dispositivo (vacío = quitar el nombre):', db.dataset.dn || ''); if (n !== null) devAct({ m: db.dataset.dev, nombre: n }, 'Guardando el nombre'); return; }
     if (tg.closest('[data-act="hidden"]')) { showHidden = !showHidden; render(); }
     if (tg.closest('[data-act="clean"]')) openClean();

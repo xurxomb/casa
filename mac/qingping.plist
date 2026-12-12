@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>com.xurxo.casa.qingping</string>
+  <key>CFBundleName</key><string>Casa Qingping</string>
+  <key>CFBundleExecutable</key><string>qingping</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSBackgroundOnly</key><true/>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>MiHOME lee la temperatura y la humedad que anuncian los sensores Qingping de casa.</string>
+</dict>
+</plist>

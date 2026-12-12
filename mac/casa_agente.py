@@ -8,7 +8,7 @@ solo tienen el Mac y tu móvil: ntfy solo ve texto ilegible.
   · Configuración: ~/DVR/casa/casa.json (0600) — la crea instala.sh
   · Órdenes permitidas: estado, reinicia_threadfin, reinicia_plex, revisa_grabaciones, prueba_iptv,
     borra_grabacion, limpieza, canales, comprueba_canales, internet, velocidad, red, red_ajusta,
-    copia, reinicia_agente, actualiza_guia
+    copia, reinicia_agente, actualiza_guia, salud, sensores, sensor_nombre
   · Nada más se puede ejecutar: no hay órdenes libres.
 
 Cifrado (igual que en app.js):
@@ -222,6 +222,16 @@ def grabaciones():
                                       'chn': xe.get(str(me.get('channelVcn') or me.get('channelIdentifier')), (None, None))[1]})
         g['proximas'].sort(key=lambda x: x['ini'] or 0)
         g['proximas'] = g['proximas'][:5]
+        for p in g['proximas'][:3]:   # canales de reserva: los otros en los que la guía pone el mismo programa
+            sub = next((sb.get('key') for sb in subs for op in sb.get('MediaGrabOperation', [])
+                        if ((op.get('Metadata') or {}).get('Media') or [{}])[0].get('beginsAt') == p['ini']), None)
+            if sub and p['st'] != 'inprogress':
+                try:
+                    p['alt'] = [xe[c][1] or f'canal {c}' for c in _alternativas(t, sub)[1] if c != str(p['ch']) and c in xe]
+                except Exception:
+                    pass
+        g['reserva'] = [{k: v.get(k) for k in ('ini', 'de', 'den', 'a', 'an', 'motivo', 'cambio', 'ok')}
+                        for v in _lee_json(RESERVA, {}).values() if v.get('cambio') and time.time() - v['cambio'] < 86400]
         for d in plex('/library/sections', t)['MediaContainer'].get('Directory', []):
             if d.get('type') != 'show':
                 continue
@@ -870,8 +880,8 @@ def _wiz(bcast):
     return out
 
 
-def barre_red():
-    """toca cada dirección de la red para que aparezca en la tabla ARP y la lee"""
+def barre_red(nombres=False):
+    """toca cada dirección de la red para que aparezca en la tabla ARP y la lee; avisa de lo nuevo"""
     ip = sh(['ipconfig', 'getifaddr', 'en0']).strip()
     if not ip:
         return
@@ -896,6 +906,8 @@ def barre_red():
         vistos[mac] = d_ip
     with _red_lock:
         r = _red()
+        inicio = min((d.get('p', ahora) for d in r.values()), default=ahora)
+        nuevos = [m for m in vistos if m not in r]
         for mac, d_ip in vistos.items():
             d = r.setdefault(mac, {'p': ahora})
             d['ip'], d['u'] = d_ip, ahora
@@ -907,9 +919,15 @@ def barre_red():
                 d['n'] = 'Bombilla WiZ'
             elif 'n' not in d and int(mac[1], 16) & 2:
                 d['n'] = 'Móvil o tablet'   # dirección privada: lo hacen iPhone y Android
+        if nuevos or nombres:
+            _pon_nombres_bonjour(r)   # tele, Apple TV, altavoces, iPhone… dicen su nombre por Bonjour
         # olvidar lo que no se ve en 7 días (salvo lo renombrado u oculto)
         r = {k: v for k, v in r.items() if ahora - v.get('u', 0) < 7 * 86400 or v.get('a') or v.get('h')}
         _guarda_red(r)
+    if nuevos and ahora - inicio > 3600:   # el primer barrido no cuenta: ahí todo es «nuevo»
+        lin = [f"{r[m].get('n') or 'Sin nombre'} · {r[m].get('ip')}" for m in nuevos[:6] if m in r]
+        avisa_movil('📶 Dispositivo nuevo en el wifi' if len(nuevos) == 1 else f'📶 {len(nuevos)} dispositivos nuevos en el wifi',
+                    '\n'.join(lin) + '\nSi no lo reconoces, míralo en MiHOME, en «Wifi de casa».', 'signal_strength', 'default')
 
 
 def red(args=None):
@@ -1024,14 +1042,13 @@ CORTES = os.path.join(HOME, 'DVR/cortes_iptv.log')   # lo escribe ~/DVR/ffmpeg_r
 _vg = {'rescate': 0, 'aviso': 0, 'cortes': None}
 
 
-def avisa_movil(titulo, texto):
-    """aviso al móvil por el mismo tema de ntfy que usa vigilancia.sh"""
+def avisa_movil(titulo, texto, tags='warning', prioridad='high'):
+    """aviso al móvil por el mismo tema de ntfy que usa vigilancia.sh (sale también en «Avisos» de MiHOME)"""
     try:
         m = re.search(r'^TOPIC=["\']?([^"\'\s]+)', open(os.path.join(HOME, 'DVR/vigilancia.conf')).read(), re.M)
         if m:
-            r = urllib.request.Request(f'{NTFY}/{m.group(1)}', data=texto.encode(),
-                                       headers={'Title': titulo, 'Tags': 'warning', 'Priority': 'high'})
-            urllib.request.urlopen(r, timeout=10).read()
+            q = urllib.parse.urlencode({'title': titulo, 'tags': tags, 'priority': prioridad})
+            urllib.request.urlopen(urllib.request.Request(f'{NTFY}/{m.group(1)}?{q}', data=texto.encode()), timeout=10).read()
     except Exception as e:
         log(f'aviso al móvil: {e}')
 
@@ -1062,7 +1079,8 @@ def vigila_grabacion():
 
 
 def casa_vigia():
-    """hilo: internet y grabación en curso cada minuto, red cada 5 min, velocidad a las 5:30 y copia a las 4:30"""
+    """hilo: internet, grabaciones y canal de reserva cada minuto; red y sensores cada 5 min; temperatura cada 15;
+    copia a las 4:30, velocidad a las 5:30 y actualizaciones de macOS a las 6:10"""
     time.sleep(10)
     hecho = {}
     n = 0
@@ -1075,13 +1093,27 @@ def casa_vigia():
             vigila_grabacion()
         except Exception as e:
             log(f'vigila grabación: {e}')
+        for nombre, f in (('avisos de grabaciones', avisa_grabaciones), ('canal de reserva', revisa_reserva)):
+            try:
+                f()
+            except Exception as e:
+                log(f'{nombre}: {e}')
         if n % 5 == 0:
             try:
-                barre_red()
+                barre_red(nombres=n % 15 == 0)
             except Exception as e:
                 log(f'red: {e}')
+            try:
+                lee_sensores()
+            except Exception as e:
+                log(f'sensores: {e}')
+        if n % 15 == 0:
+            try:
+                apunta_temperatura()
+            except Exception as e:
+                log(f'temperatura: {e}')
         h = datetime.now()
-        for hora, minuto, clave, f in ((4, 30, 'copia', copia), (5, 30, 'vel', velocidad)):
+        for hora, minuto, clave, f in ((4, 30, 'copia', copia), (5, 30, 'vel', velocidad), (6, 10, 'upd', lambda a: busca_actualizaciones())):
             if (h.hour, h.minute // 10 * 10) == (hora, minuto) and hecho.get(clave) != h.date():
                 hecho[clave] = h.date()
                 try:
@@ -1092,10 +1124,419 @@ def casa_vigia():
         time.sleep(60 - time.time() % 60)
 
 
+# ---------------- utilidades de archivos ----------------
+def _lee_json(p, d):
+    try:
+        return json.load(open(p))
+    except Exception:
+        return d
+
+
+def _guarda_json(p, o):
+    tmp = p + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(o, f, ensure_ascii=False, separators=(',', ':'))
+    os.replace(tmp, p)
+
+
+def _hora(ts):
+    return datetime.fromtimestamp(ts).strftime('%H:%M')
+
+
+def _nombre_prog(t):
+    """«DIRECTO Jornada 16: Malaga CF - FC Barcelona T26/27 - LALIGA…» → «Malaga CF - FC Barcelona»"""
+    n = t.split(':', 1)[1] if ':' in t else t
+    return re.sub(r'\s*T\d\d/\d\d.*$', '', n).strip(' -') or t
+
+
+def _operaciones(t):
+    """todas las grabaciones de Plex (programadas, en curso o con choque) con su canal"""
+    xe = _xepg()
+    out = []
+    for sub in plex('/media/subscriptions?includeGrabs=1', t)['MediaContainer'].get('MediaSubscription', []):
+        for op in sub.get('MediaGrabOperation', []):
+            md = op.get('Metadata', {}); me = (md.get('Media') or [{}])[0]
+            ch = str(me.get('channelVcn') or me.get('channelIdentifier') or '')
+            out.append({'sub': sub.get('key'), 'st': op.get('status'), 'ini': me.get('beginsAt') or 0, 'fin': me.get('endsAt') or 0,
+                        't': md.get('grandparentTitle') or md.get('title') or '', 'ch': ch, 'sid': xe.get(ch, (None, None))[0],
+                        'chn': xe.get(ch, (None, None))[1] or f'canal {ch}'})
+    return out
+
+
+# ---------------- canal de reserva ----------------
+# Entre 35 y 6 min antes de cada grabación el Mac mira su canal cada ~10 min. Si da el vídeo negro de relleno
+# o no responde dos veces seguidas, prueba los otros canales que según la guía emiten ese mismo partido
+# (los que Plex ofrece en «Limitar a canal») y pasa la grabación al primero que funcione.
+RESERVA = os.path.join(HOME, 'DVR/casa/reserva.json')
+RESERVA_DESDE, RESERVA_HASTA = 35 * 60, 6 * 60
+
+
+def _alternativas(t, sub):
+    """canal fijado ahora y canales en los que la guía pone este mismo programa"""
+    s = plex(f'/media/subscriptions/{sub}?includeSettings=1', t)['MediaContainer']['MediaSubscription'][0]
+    st = next((x for x in s.get('Setting', []) if x.get('id') == 'lineupChannel'), None)
+    if not st:
+        return '', []
+    return st.get('value') or '', [e.split(':', 1)[0] for e in (st.get('enumValues') or '').split('|') if e.split(':', 1)[0]]
+
+
+def _ultima_muestra(h, sid, edad):
+    m = [x for x in h.get('muestras', []) if x[1] == sid and time.time() - x[0] < edad and x[2] != 's']
+    return max(m)[2] if m else None
+
+
+def _prueba(sid, urls, h):
+    """una sonda a un canal, apuntada también en el historial del gráfico"""
+    if sid not in urls:
+        return 'x'
+    relleno = set(h.get('relleno', []))
+    st, mbps, first, huella, cal = _sonda(urls[sid], relleno)
+    if huella:
+        h['relleno'] = sorted(relleno | {huella})[-10:]
+    h['muestras'].append([int(time.time()), sid, st, mbps, first])
+    if cal:
+        h.setdefault('calidad', {})[sid] = {k: cal.get(k) for k in ('r', 'c', 'b', 'x')}
+    return st
+
+
+def revisa_reserva():
+    t = plex_token()
+    if not t:
+        return
+    ahora = time.time()
+    R = {k: v for k, v in _lee_json(RESERVA, {}).items() if ahora - v.get('ini', 0) < 2 * 86400}
+    ops = [o for o in _operaciones(t) if o['st'] == 'scheduled' and RESERVA_HASTA < o['ini'] - ahora <= RESERVA_DESDE and o['sid']]
+    for o in ops:
+        r = R.setdefault(f"{o['sub']}-{o['ini']}", {'ini': o['ini'], 't': o['t'], 'malas': 0})
+        if r.get('cambio') or ahora - r.get('mirado', 0) < 540:
+            continue
+        if _ocupado_por_plex() or not _vig_lock.acquire(timeout=90):
+            continue   # con el sintonizador en uso no se abre otra conexión: se mira en la siguiente vuelta
+        try:
+            h = _hist()
+            antes = _ultima_muestra(h, o['sid'], 1200)
+            urls = _urls()
+            st = _prueba(o['sid'], urls, h)
+            r['mirado'], r['st'] = int(time.time()), st
+            if st not in 'nx':
+                r['malas'] = 0
+                _guarda_hist(h)
+                continue
+            r['malas'] += 1
+            if r['malas'] < 2 and antes not in ('n', 'x'):
+                _guarda_hist(h)
+                continue   # un solo fallo puede ser un tropiezo: se confirma en la siguiente vuelta
+            xe = _xepg()
+            _, opciones = _alternativas(t, o['sub'])
+            mejor = None
+            for c in (c for c in opciones if c != o['ch'] and c in xe):
+                time.sleep(1.5)
+                sc = _prueba(xe[c][0], urls, h)
+                if sc == 'o':
+                    mejor = c
+                    break
+                if sc == 'l' and not mejor:
+                    mejor = c
+            _guarda_hist(h)
+        finally:
+            _vig_lock.release()
+        nombre, por = _nombre_prog(o['t']), ('da vídeo negro' if st == 'n' else 'no responde')
+        if mejor:
+            plex(f"/media/subscriptions/{o['sub']}?" + urllib.parse.urlencode({'prefs[lineupChannel]': mejor}), t, 'PUT')
+            time.sleep(5)
+            ok = any(x['sub'] == o['sub'] and x['ch'] == mejor for x in _operaciones(t))
+            r.update({'cambio': int(time.time()), 'de': o['ch'], 'den': o['chn'], 'a': mejor, 'an': xe[mejor][1] or f'canal {mejor}', 'motivo': st, 'ok': ok})
+            log(f"reserva: {nombre} pasa del canal {o['ch']} al {mejor} ({por})")
+            avisa_movil(f'🔁 Canal cambiado: {nombre}', f"{o['chn']} {por}. Se grabará en {r['an']}, que sí emite."
+                        + ('' if ok else ' Plex todavía no lo refleja: revísalo en MiHOME.'), 'repeat,tv', 'high')
+        elif not r.get('avisado'):
+            r['avisado'] = 1
+            log(f"reserva: {nombre}: el canal {o['ch']} {por} y no hay otro que funcione")
+            avisa_movil(f'⚠️ El canal no emite: {nombre}', f"{o['chn']} {por} y ningún otro canal con este partido funciona ahora. "
+                        'Lo vuelvo a mirar en 10 minutos.', 'warning,tv', 'high')
+    _guarda_json(RESERVA, R)
+
+
+# ---------------- avisos de grabaciones al móvil ----------------
+GRAB_AV = os.path.join(HOME, 'DVR/casa/grabaciones_avisos.json')
+
+
+def _cortes_entre(a, b):
+    n = 0
+    for l in tail(CORTES, 3000):
+        m = re.match(r'(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) .*\(intento 1\)', l)
+        if m and a <= datetime.strptime(m.group(1), '%Y-%m-%d %H:%M:%S').timestamp() <= b:
+            n += 1
+    return n
+
+
+def _duracion(seg):
+    m = max(1, round(seg / 60))
+    return f'{m // 60} h {m % 60:02d} min' if m >= 60 else f'{m} min'
+
+
+def avisa_grabaciones():
+    """cada minuto: avisa cuando empieza, termina, no arranca o choca una grabación"""
+    t = plex_token()
+    if not t:
+        return
+    ahora = time.time()
+    ops = _operaciones(t)
+    av = _lee_json(GRAB_AV, {})
+    vivas = set()
+    for o in ops:
+        gid = f"{o['sub']}-{o['ini']}"
+        vivas.add(gid)
+        a = av.setdefault(gid, {'st': None})
+        a.update({'t': o['t'], 'ini': o['ini'], 'fin': o['fin'], 'ch': o['ch'], 'chn': o['chn']})
+        nombre = _nombre_prog(o['t'])
+        if o['st'] == 'inprogress' and a['st'] != 'inprogress':
+            a['empezo'] = int(ahora)
+            cal = (_hist().get('calidad') or {}).get(o['sid']) or {}
+            avisa_movil(f'🔴 Grabando: {nombre}', f"{o['chn']}{' · ' + cal['r'] if cal.get('r') else ''} · hasta las {_hora(o['fin'])} (más el margen).",
+                        'red_circle,tv', 'default')
+        elif o['st'] == 'scheduled' and ahora > o['ini'] + 120 and not a.get('no_empezo'):
+            a['no_empezo'] = 1
+            avisa_movil(f'⚠️ No ha empezado: {nombre}', f"Tenía que grabarse en {o['chn']} desde las {_hora(o['ini'])} y Plex no ha empezado. "
+                        'Mira el sintonizador en MiHOME.', 'warning,tv', 'high')
+        elif o['st'] == 'error' and 0 < o['ini'] - ahora < 3600 and not a.get('choca'):
+            a['choca'] = 1
+            avisa_movil(f'⚠️ Choca con otra grabación: {nombre}', f"A las {_hora(o['ini'])} hay otra grabación a la vez y solo se puede grabar una. "
+                        'Arréglalo desde MiFU o Plex.', 'warning,tv', 'high')
+        a['st'] = o['st']
+    for gid in [g for g in av if g not in vivas]:
+        a = av.pop(gid)
+        if a.get('st') == 'inprogress':   # estaba grabando y ya no está en la lista: ha terminado
+            ini = a.get('empezo') or a.get('ini') or ahora
+            n = _cortes_entre(ini, ahora)
+            avisa_movil(f"🎬 Grabación terminada: {_nombre_prog(a.get('t', ''))}",
+                        f"{_duracion(ahora - ini)} en {a.get('chn')} · "
+                        + (f"{n} corte{'s' if n > 1 else ''} del IPTV, ya reconectado{'s' if n > 1 else ''}" if n else 'sin cortes del IPTV')
+                        + '. El revisor la comprobará en unos minutos.', 'clapper,tv', 'default')
+    _guarda_json(GRAB_AV, av)
+
+
+# ---------------- sensores Qingping ----------------
+# Los lee por Bluetooth ~/DVR/casa/qingping (su propio servicio, com.xurxo.qingping, cada 5 min) y deja
+# lo último en qingping.json; aquí se guarda el historial de 24 h para el gráfico.
+QP = os.path.join(HOME, 'DVR/casa/qingping.json')
+SENS = os.path.join(HOME, 'DVR/casa/sensores.json')
+
+
+def lee_sensores():
+    q = _lee_json(QP, {})
+    h = _lee_json(SENS, {'nombres': {}, 'm': []})
+    ahora = time.time()
+    try:
+        h['leido'] = int(os.path.getmtime(QP))
+    except OSError:
+        pass
+    h['estado'] = q.get('estado')
+    ult = {}
+    for m in h['m']:
+        ult[m[1]] = max(ult.get(m[1], 0), m[0])
+    for x in q.get('sensores', []):
+        if x.get('t') is None or ahora - x.get('ts', 0) > 900 or x['ts'] <= ult.get(x['mac'], 0):
+            continue
+        h['m'].append([x['ts'], x['mac'], x['t'], x.get('h'), x.get('bat')])
+    h['m'] = [m for m in h['m'] if ahora - m[0] < 24 * 3600]
+    _guarda_json(SENS, h)
+
+
+def sensores(args=None):
+    """resumen de 24 h en franjas de 15 min: temperatura (décimas de °C) y humedad de cada sensor"""
+    h = _lee_json(SENS, {'nombres': {}, 'm': []})
+    fin = int(time.time()) // PASO * PASO + PASO
+    ini = fin - 96 * PASO
+    por = {}
+    for ts, mac, tc, hr, bat in h['m']:
+        por.setdefault(mac, []).append((ts, tc, hr, bat))
+    out = []
+    for i, (mac, ms) in enumerate(sorted(por.items(), key=lambda kv: (h['nombres'].get(kv[0], '~'), kv[0]))):
+        ms.sort()
+        tt, hh = [[] for _ in range(96)], [[] for _ in range(96)]
+        for ts, tc, hr, _ in ms:
+            j = (ts - ini) // PASO
+            if 0 <= j < 96:
+                tt[j].append(tc)
+                if hr is not None:
+                    hh[j].append(hr)
+        ts, tc, hr, bat = ms[-1]
+        temps = [m[1] for m in ms]
+        out.append({'m': mac, 'n': h['nombres'].get(mac) or '', 't': tc, 'h': hr, 'b': next((m[3] for m in reversed(ms) if m[3] is not None), None),
+                    'u': ts, 'lo': min(temps), 'hi': max(temps),
+                    'st': [round(sum(x) / len(x) * 10) if x else None for x in tt], 'sh': [round(sum(x) / len(x)) if x else None for x in hh]})
+    return {'ini': ini, 'paso': PASO, 's': out, 'estado': h.get('estado'), 'leido': h.get('leido')}
+
+
+def sensor_nombre(args):
+    mac = str(args.get('m', '')).lower()
+    if not re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}', mac):
+        return {'texto': 'Sensor no válido', 'ok': False}
+    h = _lee_json(SENS, {'nombres': {}, 'm': []})
+    n = str(args.get('nombre', '')).strip()[:40]
+    if n:
+        h.setdefault('nombres', {})[mac] = n
+    else:
+        h.setdefault('nombres', {}).pop(mac, None)
+    _guarda_json(SENS, h)
+    return {**sensores(), 'texto': 'Nombre guardado', 'ok': True}
+
+
+# ---------------- salud del Mac ----------------
+SALUD = os.path.join(HOME, 'DVR/casa/salud.json')
+TEMPS = os.path.join(HOME, 'DVR/casa/temperaturas')
+
+
+def _temperaturas():
+    try:
+        return json.loads(sh([TEMPS], timeout=10) or '{}')
+    except Exception:
+        return {}
+
+
+def apunta_temperatura():
+    """cada 15 min: guarda la temperatura del chip para la curva de 24 h"""
+    s = _lee_json(SALUD, {})
+    t = _temperaturas()
+    if t.get('chip'):
+        s['serie'] = [x for x in s.get('serie', []) if time.time() - x[0] < 24 * 3600] + [[int(time.time()), t['chip'], t.get('bateria')]]
+        _guarda_json(SALUD, s)
+
+
+def busca_actualizaciones():
+    """una vez al día (tarda y usa internet): actualizaciones de macOS pendientes"""
+    out = sh(['softwareupdate', '-l'], timeout=180)
+    s = _lee_json(SALUD, {})
+    if 'No new software available' in out:
+        s['upd'] = []
+    else:
+        s['upd'] = [re.sub(r',\s*Version.*$', '', m) for m in re.findall(r'Title: ([^\n]+)', out)][:5]
+    s['upd_ts'] = int(time.time())
+    _guarda_json(SALUD, s)
+
+
+def salud(args=None):
+    if (args or {}).get('buscar'):
+        busca_actualizaciones()
+    s = _lee_json(SALUD, {})
+    o = {'macos': sh(['sw_vers', '-productVersion']).strip(), 'upd': s.get('upd'), 'upd_ts': s.get('upd_ts')}
+    try:
+        d = json.loads(sh(['system_profiler', 'SPPowerDataType', '-json'], timeout=20))['SPPowerDataType']
+        hi = next((x['sppower_battery_health_info'] for x in d if 'sppower_battery_health_info' in x), {})
+        cap = str(hi.get('sppower_battery_health_maximum_capacity') or '').rstrip('%')
+        o['bat'] = {'cic': hi.get('sppower_battery_cycle_count'), 'cap': int(cap) if cap.isdigit() else None, 'est': hi.get('sppower_battery_health')}
+    except Exception:
+        pass
+    o['temp'] = _temperaturas()
+    o['term'] = 'ok' if 'No thermal warning' in sh(['pmset', '-g', 'therm']) else 'aviso'
+    m = re.search(r'(\d+)%', sh(['memory_pressure', '-Q']))
+    o['mem'] = int(m.group(1)) if m else None
+    m = re.search(r'SMART Status:\s+(.+)', sh(['diskutil', 'info', 'disk0']))
+    o['smart'] = m.group(1).strip() if m else None
+    tm = sh(['tmutil', 'latestbackup'], timeout=10).strip()
+    m = re.search(r'(\d{4}-\d\d-\d\d)-(\d\d)(\d\d)', tm)
+    o['tm'] = int(datetime.strptime(f'{m.group(1)} {m.group(2)}:{m.group(3)}', '%Y-%m-%d %H:%M').timestamp()) if m else None
+    # curva del chip: franjas de 15 min de las últimas 24 h
+    fin = int(time.time()) // PASO * PASO + PASO
+    ini = fin - 96 * PASO
+    tira = [None] * 96
+    for ts, chip, _ in s.get('serie', []):
+        j = (ts - ini) // PASO
+        if 0 <= j < 96:
+            tira[j] = round(chip)
+    o['serie'], o['ini'], o['paso'] = tira, ini, PASO
+    o['tmax'] = max((x for x in tira if x is not None), default=None)
+    if args and args.get('buscar'):
+        o['texto'] = ('macOS está al día' if not o['upd'] else f"{len(o['upd'])} actualización{'es' if len(o['upd']) > 1 else ''} pendiente{'s' if len(o['upd']) > 1 else ''}")
+        o['ok'] = True
+    return o
+
+
+# ---------------- nombres por Bonjour ----------------
+BJ_SERV = ('_airplay._tcp', '_googlecast._tcp', '_companion-link._tcp', '_hap._tcp', '_bose-passport._tcp',
+           '_spotify-connect._tcp', '_raop._tcp', '_meshcop._udp', '_ipp._tcp', '_printer._tcp', '_smb._tcp')
+
+
+def _escucha(cmds, seg):
+    """lanza varios dns-sd a la vez, los deja escuchar «seg» segundos y devuelve lo que ha dicho cada uno"""
+    ps = [subprocess.Popen(c, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) for c in cmds]
+    time.sleep(seg)
+    out = []
+    for p in ps:
+        p.kill()
+        out.append(p.communicate()[0].decode('utf-8', 'replace'))
+    return out
+
+
+def _txt(s):
+    return {k: v.replace('\\ ', ' ') for k, v in re.findall(r'(\w+)=((?:\\ |\S)*)', s)}
+
+
+def _bj_nombre(sv):
+    """nombre legible a partir de lo que anuncia el aparato"""
+    if '_googlecast._tcp' in sv:
+        x = sv['_googlecast._tcp'][1]
+        md, fn = x.get('md') or 'Google Cast', x.get('fn')
+        return f'{md} · {fn}' if fn and fn.lower() != md.lower() else md
+    if '_airplay._tcp' in sv:
+        i, x = sv['_airplay._tcp']
+        m = x.get('model', '')
+        for pre, tipo in (('AppleTV', 'Apple TV'), ('AudioAccessory', 'HomePod'), ('iPhone', 'iPhone'), ('iPad', 'iPad'), ('Mac', 'Mac')):
+            if m.startswith(pre):
+                return i if tipo.lower() in i.lower() else f'{tipo} · {i}'
+        if '_hap._tcp' in sv and 'webos' in (sv['_hap._tcp'][1].get('md', '') + sv['_hap._tcp'][0]).lower() or m.startswith('OLED'):
+            return f'Tele {i}' if not i.lower().startswith('tele') else i
+        if 'bose' in i.lower():
+            return 'Altavoz Bose' if i.lower() in ('bose speaker', 'bose') else f'Altavoz Bose · {i}'
+        return i
+    for s in ('_companion-link._tcp', '_bose-passport._tcp', '_spotify-connect._tcp', '_ipp._tcp', '_printer._tcp', '_hap._tcp', '_smb._tcp', '_raop._tcp'):
+        if s in sv:
+            return sv[s][0].split('@', 1)[-1]
+    return None
+
+
+def bonjour():
+    """ip → nombre, con lo que los aparatos de la red anuncian por Bonjour (televisores, altavoces, Apple TV, iPhone…)"""
+    inst = []
+    for s, out in zip(BJ_SERV, _escucha([['dns-sd', '-B', s, 'local.'] for s in BJ_SERV], 4)):
+        for l in out.splitlines():
+            p = l.split(None, 6)
+            if len(p) == 7 and p[1] == 'Add' and p[3] != '1':
+                inst.append((s, p[6].strip()))
+    inst = list(dict.fromkeys(inst))
+    res = _escucha([['dns-sd', '-L', n, s, 'local.'] for s, n in inst], 3)
+    hosts = {}
+    for (s, n), out in zip(inst, res):
+        m = re.search(r'can be reached at (\S+?)\.?:\d+', out)
+        if m:
+            hosts.setdefault(m.group(1), {})[s] = (n, _txt(out.split('can be reached', 1)[1]))
+    hs = list(hosts)
+    ips = {}
+    for host, out in zip(hs, _escucha([['dns-sd', '-G', 'v4', h] for h in hs], 2)):
+        for ip in re.findall(r'\s(\d+\.\d+\.\d+\.\d+)\s', out):
+            sv = ips.setdefault(ip, {})
+            sv.update(hosts[host])
+    return {ip: n for ip, sv in ips.items() if (n := _bj_nombre(sv))}
+
+
+def _pon_nombres_bonjour(r):
+    try:
+        bj = bonjour()
+    except Exception as e:
+        log(f'bonjour: {e}')
+        return
+    for d in r.values():
+        n = bj.get(d.get('ip'))
+        if n and d.get('n') not in ('Este Mac', 'Router'):
+            d['n'] = n
+
+
 ORDENES = {'limpieza': limpieza, 'borra_grabacion': borra_grabacion, 'estado': lambda a: estado(), 'reinicia_threadfin': reinicia_threadfin, 'reinicia_plex': reinicia_plex,
            'revisa_grabaciones': revisa_grabaciones, 'prueba_iptv': prueba_iptv,
            'canales': canales, 'comprueba_canales': comprueba_canales, 'internet': internet, 'velocidad': velocidad,
-           'red': red, 'red_ajusta': red_ajusta, 'copia': copia, 'reinicia_agente': reinicia_agente, 'actualiza_guia': actualiza_guia}
+           'red': red, 'red_ajusta': red_ajusta, 'copia': copia, 'reinicia_agente': reinicia_agente, 'actualiza_guia': actualiza_guia,
+           'salud': salud, 'sensores': sensores, 'sensor_nombre': sensor_nombre}
 
 
 # ---------------- ntfy ----------------
