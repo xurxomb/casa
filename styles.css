@@ -136,7 +136,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .nx .meter b { display: block; height: 100%; border-radius: inherit; background: var(--lime); }
 .nx .row { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
 .nx .when { font: 500 30px/1 var(--mono); letter-spacing: -.02em; }
-.nx .tag { font: 600 13px var(--mono); color: var(--lime); }
+.nx .tag { font: 600 13px var(--mono); color: var(--lime); text-align: right; }
 .nx .tag.live { color: var(--bad); }
 .nx b { font-weight: 600; line-height: 1.3; }
 .nx small { color: var(--t2); font: 13px var(--mono); }
@@ -304,7 +304,7 @@ body.unpaired .tools, body.unpaired .link { display: none; }
 .crest-cu.mono { display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--t1); color: var(--t1); font: 600 16px var(--mono); filter: none; }
 .vs-m { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .vs-m span { font: 500 34px/1 var(--mono); letter-spacing: -.03em; }
-.vs-m em { font: 600 12px var(--mono); font-style: normal; color: var(--lime); text-transform: uppercase; letter-spacing: .06em; }
+.vs-m em { font: 600 12px/1.3 var(--mono); font-style: normal; color: var(--lime); text-transform: uppercase; letter-spacing: .06em; text-align: center; max-width: 10em; text-wrap: balance; }
 .chnext .sub { margin-top: 10px; }
 @media (max-width: 640px) { .crest-cu { width: 54px; height: 54px; } .vs-m span { font-size: 28px; } }
 

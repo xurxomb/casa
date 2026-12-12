@@ -256,7 +256,7 @@
     }
 
     const recRows = [
-      ...now.map((r) => `<div class="li"><div><b>${esc(parseRec(r.t).name)}</b><small>grabando · canal ${esc(r.ch)} · hasta ${hm(r.fin)}</small></div><div class="end"><span class="st bad">● EN DIRECTO</span></div></div>`),
+      ...now.map((r) => `<div class="li"><div><b>${esc(parseRec(r.t).name)}</b><small>grabando · ${esc(r.chn || `canal ${r.ch}`)} · hasta ${hm(r.fin)}</small></div><div class="end"><span class="st bad">● EN DIRECTO</span></div></div>`),
       ...ult.map((r) => { const p = parseRec(r.t); return `<div class="li"><div><b>${esc(p.name)}</b><small>${[p.comp, p.kind].filter(Boolean).join(' · ') || 'Plex'} · ${r.ini ? day(r.ini) : ''}${r.dur ? ` · ${dur(r.dur)}` : ''}</small>${r.fallo ? `<small class="why">${esc(r.fallo)}</small>` : ''}</div>
         <div class="end"><span class="st ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : 'none'}">${r.ok === true ? 'BIEN' : r.ok === false ? 'FALLOS' : 'SIN REVISAR'}</span>${r.rk ? `<button class="rbtn" data-del="${esc(r.rk)}" data-confirm aria-label="Borrar de Plex y del disco" title="Borrar de Plex y del disco">${ico('trash')}<span>¿Borrar?</span></button>` : ''}</div></div>`; }),
     ];
@@ -267,7 +267,7 @@
     const upc = [...now, ...next].slice(0, 2);
     const nexts = tile('w2 next', 'Próximas grabaciones', `${next.length} programada${next.length === 1 ? '' : 's'}`, '',
       upc.length ? `<div class="nexts">${upc.map((r) => { const p = parseRec(r.t), live = r.st === 'inprogress', frac = live ? Math.min(1, (Date.now() / 1000 - r.ini) / Math.max(1, r.fin - r.ini)) : Math.max(.03, 1 - (r.ini - Date.now() / 1000) / (7 * 86400));
-        return `<div class="nx"><div class="meter"><b style="width:${Math.round(frac * 100)}%"></b></div><div class="row"><span class="when">${live ? `hasta ${hm(r.fin)}` : `en ${left(r.ini)}`}</span><span class="tag ${live ? 'live' : r.st === 'error' ? 'live' : ''}">${live ? '● GRABANDO' : r.st === 'error' ? 'CHOCA CON OTRA' : `CANAL ${esc(r.ch)}`}</span></div><b>${esc(p.name)}</b><small>${[p.comp, p.kind].filter(Boolean).join(' · ')}${live ? '' : ` · ${day(r.ini)} ${hm(r.ini)}`}</small></div>`; }).join('')}</div>`
+        return `<div class="nx"><div class="meter"><b style="width:${Math.round(frac * 100)}%"></b></div><div class="row"><span class="when">${live ? `hasta ${hm(r.fin)}` : `en ${left(r.ini)}`}</span><span class="tag ${live ? 'live' : r.st === 'error' ? 'live' : ''}">${live ? '● GRABANDO' : r.st === 'error' ? 'CHOCA CON OTRA' : esc((r.chn || `canal ${r.ch}`).toUpperCase())}</span></div><b>${esc(p.name)}</b><small>${[p.comp, p.kind].filter(Boolean).join(' · ')}${live ? '' : ` · ${day(r.ini)} ${hm(r.ini)}`}</small></div>`; }).join('')}</div>`
         : '<p class="empty">No hay nada programado.</p>');
 
     const nx = now[0] || next[0];
@@ -279,7 +279,7 @@
     const nextCh = !nx ? tile('w2', 'Canal del próximo partido', 'nada programado', '', '<p class="empty">Cuando programes una grabación, aquí verás si su canal está emitiendo bien.</p>')
       : tile(`w2 chnext ${chLvl === 'bad' ? 'bad' : ''}`, 'Canal del próximo partido', vs ? `${esc(pr.comp || '')}${pr.comp ? ' · ' : ''}${esc(when(nx.ini))}` : esc(pr.name), rbtn('comprueba_canales', 'scan', 'Comprobar los canales ahora'),
         `${badge(chLvl || 'warn', !row || !row.u ? 'Sin comprobar todavía' : row.u === 'o' ? 'Está emitiendo' : row.u === 'l' ? 'Emite, pero lento' : 'No emite: da el relleno')}
-        ${vs ? `<div class="vs">${side(vs.h, 'h')}<div class="vs-m"><span>${esc(hm(Date.parse(vs.d) / 1000))}</span><em>canal ${esc(String(nx.ch))}</em></div>${side(vs.a, 'a')}</div>`
+        ${vs ? `<div class="vs">${side(vs.h, 'h')}<div class="vs-m"><span>${esc(hm(Date.parse(vs.d) / 1000))}</span><em>${esc(nx.chn || `canal ${nx.ch}`)}</em></div>${side(vs.a, 'a')}</div>`
           : `<div class="big">${esc(String(nx.ch))}<span class="u">canal</span></div>`}
         <div class="sub">${row ? `${esc(row.g === 'Próximas grabaciones' ? (row.nom || row.v) : `${row.g} ${row.v}`)}${okp != null ? ` · ${okp} % bien en 24 h` : ''}${row.u === 'o' || row.u === 'l' ? ` · ${String(row.m).replace('.', ',')} Mbit/s` : ''}` : 'El Mac lo vigilará en cuanto falten menos de 24 h'}</div>
         ${row ? `<div class="strip mini-strip">${[...row.s].map((c) => `<i class="c-${c === '.' ? 'e' : c}"></i>`).join('')}</div>` : ''}`);

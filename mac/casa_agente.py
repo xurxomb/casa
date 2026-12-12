@@ -213,11 +213,13 @@ def grabaciones():
     g['vinculado'] = True
     try:
         subs = plex('/media/subscriptions?includeGrabs=1', t)['MediaContainer'].get('MediaSubscription', [])
+        xe = _xepg()
         for sub in subs:
             for op in sub.get('MediaGrabOperation', []):
                 md = op.get('Metadata', {}); me = (md.get('Media') or [{}])[0]
                 g['proximas'].append({'t': (md.get('grandparentTitle') or md.get('title') or ''), 'ini': me.get('beginsAt'), 'fin': me.get('endsAt'),
-                                      'ch': me.get('channelVcn') or me.get('channelIdentifier'), 'st': op.get('status')})
+                                      'ch': me.get('channelVcn') or me.get('channelIdentifier'), 'st': op.get('status'),
+                                      'chn': xe.get(str(me.get('channelVcn') or me.get('channelIdentifier')), (None, None))[1]})
         g['proximas'].sort(key=lambda x: x['ini'] or 0)
         g['proximas'] = g['proximas'][:5]
         for d in plex('/library/sections', t)['MediaContainer'].get('Directory', []):
@@ -478,8 +480,11 @@ def limpieza(args):
 # Solo se guarda el resultado (estado, Mbit/s) en ~/DVR/casa/canales.json, y cada noche a las 4:00
 # se recorta a las últimas 24 h.
 VIGILADOS = [
-    ('Movistar LaLiga', 'HD', '2126805'), ('Movistar LaLiga', 'UHD', '2126796'), ('Movistar LaLiga', 'HDR', '2126793'), ('Movistar LaLiga', 'HEVC', '2126798'),
-    ('DAZN LaLiga', 'HD', '839982'), ('DAZN LaLiga', 'UHD', '839972'), ('DAZN LaLiga', 'VIP UHD', '839974'), ('DAZN LaLiga', 'HEVC', '839973'),
+    # fuera desde el 12/12: Movistar LaLiga HDR (2126793) y DAZN LaLiga HD (839982) solo daban vídeo negro;
+    # sus canales (902, 904, 910 y 913) están desactivados en Threadfin para que nada se grabe de ellos
+    ('Movistar LaLiga', 'HD', '2126805'), ('Movistar LaLiga', 'UHD', '2126796'), ('Movistar LaLiga', 'HEVC', '2126798'),
+    ('DAZN LaLiga', 'UHD', '839972'), ('DAZN LaLiga', 'VIP UHD', '839974'), ('DAZN LaLiga', 'HEVC', '839973'),
+    ('Movistar Plus+', 'HD', '840100'), ('Movistar Plus+', 'UHD', '840088'),
 ]
 PASO = 900
 CANALES = os.path.join(HOME, 'DVR/casa/canales.json')
@@ -502,6 +507,25 @@ def _urls():
     return out
 
 
+_SUP = {'ᵁᴴᴰ': 'UHD', 'ᴴᴰᴿ': 'HDR', 'ᴴᴰ': 'HD', 'ᴿᴬᵂ': 'RAW', 'ʰᵉᵛᶜ': 'HEVC', 'ᴸᴼᵂ': 'LOW', 'ᵁᴸᵀᴿᴬ': 'ULTRA', '⁽ᴮᴷ⁾': '(BK)'}
+_PAL = {'LALIGA': 'LaLiga', 'PLUS+': 'Plus+', 'DE': 'de', 'DEL': 'del', 'Y': 'y'}
+_SIGLAS = {'HD', 'UHD', 'SD', 'RAW', 'HEVC', 'HDR', 'LOW', 'TV', 'TV3', 'DAZN', 'M+', 'F1', 'AXN', 'AMC', 'TCM', 'ETB', 'DMAX', 'XTRM', 'BOM', 'TCM', '(BK)'}
+
+
+def nombre_canal(raw):
+    """«3 ES: MOVISTAR LALIGA 3 ᴴᴰ» → «Movistar LaLiga 3» (la calidad HD se da por hecha)"""
+    s = re.sub(r'^\d+\s+', '', raw or '')
+    s = re.sub(r'^ES:\s*', '', s)
+    for k, v in _SUP.items():
+        s = s.replace(k, ' ' + v)
+    s = re.sub(r'\bLA LIGA\b', 'LALIGA', s)
+    s = re.sub(r'\(\s*SOLO EVENTOS\s*\)', '', s)
+    pal = [_PAL.get(w, w if w in _SIGLAS or w.isdigit() else w.title()) for w in s.split()]
+    if pal and pal[-1] == 'HD':
+        pal.pop()
+    return ' '.join(pal)
+
+
 def _xepg():
     """canales activos de Threadfin: número → (id del stream, nombre)"""
     try:
@@ -512,7 +536,7 @@ def _xepg():
     for c in d.values():
         m = re.search(r'/(\d+)(?:\.\w+)?$', c.get('url', ''))
         if c.get('x-active') and m:
-            out[str(c.get('x-channelID'))] = (m.group(1), re.sub(r'^ES:\s*', '', c.get('x-name', '')).strip())
+            out[str(c.get('x-channelID'))] = (m.group(1), nombre_canal(c.get('x-name', '')))
     return out
 
 
@@ -532,7 +556,7 @@ def _vigilados():
                 if num in xe and (op.get('status') == 'inprogress' or -3600 < ini - time.time() < 24 * 3600):
                     sid = xe[num][0]
                     if all(v[2] != sid for v in lista):
-                        lista.append(('Próximas grabaciones', f'Canal {num}', sid))
+                        lista.append(('Próximas grabaciones', xe[num][1] or f'Canal {num}', sid))
     except Exception:
         pass
     return lista
