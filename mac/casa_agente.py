@@ -1490,6 +1490,8 @@ def _bj_nombre(sv):
         if 'bose' in i.lower():
             return 'Altavoz Bose' if i.lower() in ('bose speaker', 'bose') else f'Altavoz Bose · {i}'
         return i
+    if '_hap._tcp' in sv and 'webos' in (sv['_hap._tcp'][1].get('md', '') + sv['_hap._tcp'][0]).lower():
+        return 'Tele LG'
     for s in ('_companion-link._tcp', '_bose-passport._tcp', '_spotify-connect._tcp', '_ipp._tcp', '_printer._tcp', '_hap._tcp', '_smb._tcp', '_raop._tcp'):
         if s in sv:
             return sv[s][0].split('@', 1)[-1]
@@ -1517,7 +1519,9 @@ def bonjour():
         for ip in re.findall(r'\s(\d+\.\d+\.\d+\.\d+)\s', out):
             sv = ips.setdefault(ip, {})
             sv.update(hosts[host])
-    return {ip: n for ip, sv in ips.items() if (n := _bj_nombre(sv))}
+    # cuánto se fía uno del nombre: lo de AirPlay, Cast o del propio iPhone es lo más completo
+    fuerza = lambda sv: 2 if {'_airplay._tcp', '_googlecast._tcp', '_companion-link._tcp'} & set(sv) else 1
+    return {ip: (n, fuerza(sv)) for ip, sv in ips.items() if (n := _bj_nombre(sv))}
 
 
 def _pon_nombres_bonjour(r):
@@ -1527,9 +1531,9 @@ def _pon_nombres_bonjour(r):
         log(f'bonjour: {e}')
         return
     for d in r.values():
-        n = bj.get(d.get('ip'))
-        if n and d.get('n') not in ('Este Mac', 'Router'):
-            d['n'] = n
+        n, f = bj.get(d.get('ip'), (None, 0))
+        if n and d.get('n') not in ('Este Mac', 'Router') and (f >= d.get('nf', 0) or d.get('n') in (None, 'Móvil o tablet')):
+            d['n'], d['nf'] = n, f   # un nombre peor (el aparato medio dormido) no pisa uno mejor
 
 
 ORDENES = {'limpieza': limpieza, 'borra_grabacion': borra_grabacion, 'estado': lambda a: estado(), 'reinicia_threadfin': reinicia_threadfin, 'reinicia_plex': reinicia_plex,
