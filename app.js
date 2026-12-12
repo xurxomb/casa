@@ -173,6 +173,8 @@
 
   // ---------- escudos: los partidos de MiFU (mismo dominio) ----------
   let MF = null;
+  // escudos en blanco de footylogos (LaLiga y Champions 2026-27); el resto, los PNG de línea
+  const FL = new Set([83,85,86,87,88,89,90,93,94,96,97,99,101,102,104,110,114,124,132,134,142,148,160,166,175,243,244,359,360,362,382,432,436,437,493,494,510,521,570,887,1068,1538,2250,2572,2922,2980,3751,4411,11420,21922]);
   const norm = (x = '') => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   async function loadMF() {
     if (MF && Date.now() - MF.at < 6 * 3600e3) return;
@@ -279,7 +281,7 @@
     const hechas = row ? [...row.s].filter((c) => 'onxl'.includes(c)).length : 0, okp = row && hechas ? Math.round(100 * [...row.s].filter((c) => c === 'o').length / hechas) : null;
     const chLvl = !row || !row.u ? '' : row.u === 'o' ? 'ok' : row.u === 'l' ? 'warn' : 'bad';
     const vs = nx && matchFor(nx), pr = nx && parseRec(nx.t);
-    const side = (t, cls) => `<div class="vs-t ${cls}">${t?.l ? `<img class="crest-cu" src="escudos/${esc(t.id)}.png" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'crest-cu mono',textContent:'${esc((t.a || '?').slice(0, 3))}'}))">` : `<span class="crest-cu mono">${esc((t?.a || '?').slice(0, 3))}</span>`}<b>${esc(t?.s || t?.n || '')}</b></div>`;
+    const side = (t, cls) => `<div class="vs-t ${cls}">${t?.l ? `<img class="crest-cu" src="escudos/${esc(t.id)}.${FL.has(+t.id) ? 'svg' : 'png'}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'crest-cu mono',textContent:'${esc((t.a || '?').slice(0, 3))}'}))">` : `<span class="crest-cu mono">${esc((t?.a || '?').slice(0, 3))}</span>`}<b>${esc(t?.s || t?.n || '')}</b></div>`;
     const nextCh = !nx ? tile('w2', 'Canal del próximo partido', 'nada programado', '', '<p class="empty">Cuando programes una grabación, aquí verás si su canal está emitiendo bien.</p>')
       : tile(`w2 chnext ${chLvl === 'bad' ? 'bad' : ''}`, 'Canal del próximo partido', vs ? `${esc(pr.comp || '')}${pr.comp ? ' · ' : ''}${esc(when(nx.ini))}` : esc(pr.name), rbtn('comprueba_canales', 'scan', 'Comprobar los canales ahora'),
         `${badge(chLvl || 'warn', !row || !row.u ? 'Sin comprobar todavía' : row.u === 'o' ? 'Está emitiendo' : row.u === 'l' ? 'Emite, pero lento' : 'No emite: da el relleno')}
