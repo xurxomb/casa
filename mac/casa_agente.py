@@ -1316,83 +1316,59 @@ def avisa_grabaciones():
     _guarda_json(GRAB_AV, av)
 
 
-# ---------------- sensores Qingping ----------------
-# Los CGG3T van por wifi a la nube de Qingping (no anuncian nada por Bluetooth). Se leen con la API oficial
-# (developer.qingping.co): App Key y App Secret en ~/DVR/casa/qingping_api.json (0600), token de 2 h.
-# Cada 5 min se piden los últimos datos; la primera vez, también las últimas 24 h para la curva.
-QP_API = os.path.join(HOME, 'DVR/casa/qingping_api.json')
+# ---------------- sensores Qingping (HomeKit) ----------------
+# Los CGG3T son la versión HomeKit por Bluetooth: hablan solo con el Apple TV (central de Casa) y van cifrados.
+# Se leen con un atajo de Atajos, «MiHOME sensores», que pide a Casa la temperatura y la humedad de cada uno
+# y devuelve una línea por sensor:  Nombre|temperatura|humedad[|batería]
+ATAJO = 'MiHOME sensores'
 SENS = os.path.join(HOME, 'DVR/casa/sensores.json')
-_qp = {'tok': None, 'exp': 0}
 
 
-def _qp_token():
-    c = _lee_json(QP_API, None)
-    if not c or not c.get('key') or not c.get('secret'):
-        return None
-    if _qp['tok'] and time.time() < _qp['exp'] - 300:
-        return _qp['tok']
-    basic = base64.b64encode(f"{c['key']}:{c['secret']}".encode()).decode()
-    r = urllib.request.Request('https://oauth.cleargrass.com/oauth2/token', method='POST',
-                               data=urllib.parse.urlencode({'grant_type': 'client_credentials', 'scope': 'device_full_access'}).encode(),
-                               headers={'Authorization': 'Basic ' + basic, 'Content-Type': 'application/x-www-form-urlencoded'})
-    d = json.load(urllib.request.urlopen(r, timeout=15))
-    _qp.update(tok=d['access_token'], exp=time.time() + int(d.get('expires_in') or 7200))
-    return _qp['tok']
+def _num(x):
+    m = re.search(r'-?\d+(?:[.,]\d+)?', x or '')
+    return float(m.group(0).replace(',', '.')) if m else None
 
 
-def _qp_get(path, **q):
-    tok = _qp_token()
-    q['timestamp'] = int(time.time() * 1000)
-    r = urllib.request.Request(f'https://apis.cleargrass.com{path}?' + urllib.parse.urlencode(q), headers={'Authorization': 'Bearer ' + tok})
-    return json.load(urllib.request.urlopen(r, timeout=15))
-
-
-def _qp_punto(d, mac):
-    v = lambda k: (d.get(k) or {}).get('value')
-    if v('temperature') is None or v('timestamp') is None:
-        return None
-    return [int(v('timestamp')), mac, round(v('temperature'), 1), v('humidity'), v('battery')]
+def _lee_atajo(txt):
+    """«Principal|20,1 °C|53 %|100 %» → [(id, nombre, temp, hum, bat)]"""
+    out = []
+    for l in txt.splitlines():
+        p = [x.strip() for x in l.split('|')]
+        if len(p) < 3 or not p[0] or _num(p[1]) is None:
+            continue
+        sid = 'hk:' + re.sub(r'[^a-z0-9]+', '-', p[0].lower().translate(str.maketrans('áéíóúüñ', 'aeiouun'))).strip('-')
+        bat = _num(p[3]) if len(p) > 3 else None
+        out.append((sid, p[0], round(_num(p[1]), 1), _num(p[2]), int(bat) if bat is not None else None))
+    return out
 
 
 def lee_sensores():
     h = _lee_json(SENS, {'nombres': {}, 'm': []})
-    h.setdefault('qp', {})
-    ahora = time.time()
-    try:
-        if not _qp_token():
-            h['estado'] = 'sin_claves'
+    h['qp'] = h.get('qp') if isinstance(h.get('qp'), dict) else {}
+    h['m'] = [m for m in h['m'] if str(m[1]).startswith('hk:')]   # fuera lo de pruebas anteriores
+    ahora = int(time.time())
+    if ATAJO not in sh(['shortcuts', 'list'], timeout=20).splitlines():
+        h['estado'] = 'sin_atajo'
+    else:
+        sal = os.path.join(HOME, 'DVR/casa/.atajo_sensores.txt')
+        try:
+            os.remove(sal)
+        except OSError:
+            pass
+        sh(['shortcuts', 'run', ATAJO, '--output-path', sal], timeout=60)
+        try:
+            leidos = _lee_atajo(open(sal, errors='ignore').read())
+        except OSError:
+            leidos = []
+        if not leidos:
+            h['estado'] = 'error'
+            log('sensores: el atajo no devolvió datos')
         else:
-            lista = _qp_get('/v1/apis/devices', limit=50).get('devices') or []
-            ult = {}
-            for m in h['m']:
-                ult[m[1]] = max(ult.get(m[1], 0), m[0])
-            for dv in lista:
-                inf = dv.get('info') or {}
-                mac = (inf.get('mac') or '').lower()
-                if not mac:
-                    continue
-                h['qp'][mac] = {'n': inf.get('name') or '', 'off': bool((inf.get('status') or {}).get('offline')),
-                                'ri': (inf.get('setting') or {}).get('report_interval'), 'p': (inf.get('product') or {}).get('en_name')}
-                if mac not in ult:   # sensor nuevo para MiHOME: trae sus últimas 24 h
-                    try:
-                        hist = _qp_get('/v1/apis/devices/data', mac=inf['mac'], start_time=int(ahora - 24 * 3600), end_time=int(ahora), limit=200)
-                        h['m'] += [p for p in (_qp_punto(x, mac) for x in hist.get('data') or []) if p]
-                    except Exception as e:
-                        log(f'qingping: historial de {mac}: {e}')
-                p = _qp_punto(dv.get('data') or {}, mac)
-                if p and p[0] > ult.get(mac, 0):
-                    h['m'].append(p)
-            h['estado'] = 'ok'
-            h['leido'] = int(ahora)
-    except urllib.error.HTTPError as e:
-        h['estado'] = 'claves_malas' if e.code in (400, 401, 403) else 'error'
-        _qp['tok'] = None
-        log(f'qingping: {e}')
-    except Exception as e:
-        h['estado'] = 'error'
-        log(f'qingping: {e}')
-    vistos = set()
-    h['m'] = sorted(m for m in h['m'] if ahora - m[0] < 24 * 3600 and not ((m[0], m[1]) in vistos or vistos.add((m[0], m[1]))))
+            h['estado'], h['leido'] = 'ok', ahora
+            for sid, nombre, tc, hr, bat in leidos:
+                h['qp'][sid] = {'n': nombre}
+                h['m'].append([ahora, sid, tc, hr, bat])
+    h['m'] = [m for m in h['m'] if ahora - m[0] < 24 * 3600]
     _guarda_json(SENS, h)
 
 
@@ -1426,7 +1402,7 @@ def sensores(args=None):
 
 def sensor_nombre(args):
     mac = str(args.get('m', '')).lower()
-    if not re.fullmatch(r'([0-9a-f]{2}:){5}[0-9a-f]{2}', mac):
+    if not re.fullmatch(r'hk:[a-z0-9-]{1,40}', mac):
         return {'texto': 'Sensor no válido', 'ok': False}
     h = _lee_json(SENS, {'nombres': {}, 'm': []})
     n = str(args.get('nombre', '')).strip()[:40]
