@@ -16,7 +16,7 @@ Cifrado (igual que en app.js):
   texto = deflate(JSON); flujo = HMAC(kEnc, nonce ‖ contador) por bloques; c = texto XOR flujo
   firma = HMAC(kMac, "v1" ‖ nonce ‖ c)   (cifrar y luego firmar)
 """
-import base64, hashlib, hmac, json, os, re, secrets, socket, struct, subprocess, sys, threading, time, urllib.parse, urllib.request, zlib
+import base64, hashlib, hmac, json, os, re, secrets, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
 from datetime import datetime
 
 HOME = os.path.expanduser('~')
@@ -1317,29 +1317,82 @@ def avisa_grabaciones():
 
 
 # ---------------- sensores Qingping ----------------
-# Los lee por Bluetooth ~/DVR/casa/qingping (su propio servicio, com.xurxo.qingping, cada 5 min) y deja
-# lo último en qingping.json; aquí se guarda el historial de 24 h para el gráfico.
-QP = os.path.join(HOME, 'DVR/casa/qingping.json')
+# Los CGG3T van por wifi a la nube de Qingping (no anuncian nada por Bluetooth). Se leen con la API oficial
+# (developer.qingping.co): App Key y App Secret en ~/DVR/casa/qingping_api.json (0600), token de 2 h.
+# Cada 5 min se piden los últimos datos; la primera vez, también las últimas 24 h para la curva.
+QP_API = os.path.join(HOME, 'DVR/casa/qingping_api.json')
 SENS = os.path.join(HOME, 'DVR/casa/sensores.json')
+_qp = {'tok': None, 'exp': 0}
+
+
+def _qp_token():
+    c = _lee_json(QP_API, None)
+    if not c or not c.get('key') or not c.get('secret'):
+        return None
+    if _qp['tok'] and time.time() < _qp['exp'] - 300:
+        return _qp['tok']
+    basic = base64.b64encode(f"{c['key']}:{c['secret']}".encode()).decode()
+    r = urllib.request.Request('https://oauth.cleargrass.com/oauth2/token', method='POST',
+                               data=urllib.parse.urlencode({'grant_type': 'client_credentials', 'scope': 'device_full_access'}).encode(),
+                               headers={'Authorization': 'Basic ' + basic, 'Content-Type': 'application/x-www-form-urlencoded'})
+    d = json.load(urllib.request.urlopen(r, timeout=15))
+    _qp.update(tok=d['access_token'], exp=time.time() + int(d.get('expires_in') or 7200))
+    return _qp['tok']
+
+
+def _qp_get(path, **q):
+    tok = _qp_token()
+    q['timestamp'] = int(time.time() * 1000)
+    r = urllib.request.Request(f'https://apis.cleargrass.com{path}?' + urllib.parse.urlencode(q), headers={'Authorization': 'Bearer ' + tok})
+    return json.load(urllib.request.urlopen(r, timeout=15))
+
+
+def _qp_punto(d, mac):
+    v = lambda k: (d.get(k) or {}).get('value')
+    if v('temperature') is None or v('timestamp') is None:
+        return None
+    return [int(v('timestamp')), mac, round(v('temperature'), 1), v('humidity'), v('battery')]
 
 
 def lee_sensores():
-    q = _lee_json(QP, {})
     h = _lee_json(SENS, {'nombres': {}, 'm': []})
+    h.setdefault('qp', {})
     ahora = time.time()
     try:
-        h['leido'] = int(os.path.getmtime(QP))
-    except OSError:
-        pass
-    h['estado'] = q.get('estado')
-    ult = {}
-    for m in h['m']:
-        ult[m[1]] = max(ult.get(m[1], 0), m[0])
-    for x in q.get('sensores', []):
-        if x.get('t') is None or ahora - x.get('ts', 0) > 900 or x['ts'] <= ult.get(x['mac'], 0):
-            continue
-        h['m'].append([x['ts'], x['mac'], x['t'], x.get('h'), x.get('bat')])
-    h['m'] = [m for m in h['m'] if ahora - m[0] < 24 * 3600]
+        if not _qp_token():
+            h['estado'] = 'sin_claves'
+        else:
+            lista = _qp_get('/v1/apis/devices', limit=50).get('devices') or []
+            ult = {}
+            for m in h['m']:
+                ult[m[1]] = max(ult.get(m[1], 0), m[0])
+            for dv in lista:
+                inf = dv.get('info') or {}
+                mac = (inf.get('mac') or '').lower()
+                if not mac:
+                    continue
+                h['qp'][mac] = {'n': inf.get('name') or '', 'off': bool((inf.get('status') or {}).get('offline')),
+                                'ri': (inf.get('setting') or {}).get('report_interval'), 'p': (inf.get('product') or {}).get('en_name')}
+                if mac not in ult:   # sensor nuevo para MiHOME: trae sus últimas 24 h
+                    try:
+                        hist = _qp_get('/v1/apis/devices/data', mac=inf['mac'], start_time=int(ahora - 24 * 3600), end_time=int(ahora), limit=200)
+                        h['m'] += [p for p in (_qp_punto(x, mac) for x in hist.get('data') or []) if p]
+                    except Exception as e:
+                        log(f'qingping: historial de {mac}: {e}')
+                p = _qp_punto(dv.get('data') or {}, mac)
+                if p and p[0] > ult.get(mac, 0):
+                    h['m'].append(p)
+            h['estado'] = 'ok'
+            h['leido'] = int(ahora)
+    except urllib.error.HTTPError as e:
+        h['estado'] = 'claves_malas' if e.code in (400, 401, 403) else 'error'
+        _qp['tok'] = None
+        log(f'qingping: {e}')
+    except Exception as e:
+        h['estado'] = 'error'
+        log(f'qingping: {e}')
+    vistos = set()
+    h['m'] = sorted(m for m in h['m'] if ahora - m[0] < 24 * 3600 and not ((m[0], m[1]) in vistos or vistos.add((m[0], m[1]))))
     _guarda_json(SENS, h)
 
 
@@ -1352,7 +1405,8 @@ def sensores(args=None):
     for ts, mac, tc, hr, bat in h['m']:
         por.setdefault(mac, []).append((ts, tc, hr, bat))
     out = []
-    for i, (mac, ms) in enumerate(sorted(por.items(), key=lambda kv: (h['nombres'].get(kv[0], '~'), kv[0]))):
+    nom = lambda mac: h['nombres'].get(mac) or h.get('qp', {}).get(mac, {}).get('n') or '~'
+    for i, (mac, ms) in enumerate(sorted(por.items(), key=lambda kv: (nom(kv[0]), kv[0]))):
         ms.sort()
         tt, hh = [[] for _ in range(96)], [[] for _ in range(96)]
         for ts, tc, hr, _ in ms:
@@ -1363,7 +1417,8 @@ def sensores(args=None):
                     hh[j].append(hr)
         ts, tc, hr, bat = ms[-1]
         temps = [m[1] for m in ms]
-        out.append({'m': mac, 'n': h['nombres'].get(mac) or '', 't': tc, 'h': hr, 'b': next((m[3] for m in reversed(ms) if m[3] is not None), None),
+        qp = h.get('qp', {}).get(mac, {})
+        out.append({'m': mac, 'n': h['nombres'].get(mac) or qp.get('n') or '', 'off': qp.get('off'), 'ri': qp.get('ri'), 't': tc, 'h': hr, 'b': next((m[3] for m in reversed(ms) if m[3] is not None), None),
                     'u': ts, 'lo': min(temps), 'hi': max(temps),
                     'st': [round(sum(x) / len(x) * 10) if x else None for x in tt], 'sh': [round(sum(x) / len(x)) if x else None for x in hh]})
     return {'ini': ini, 'paso': PASO, 's': out, 'estado': h.get('estado'), 'leido': h.get('leido')}
@@ -1540,7 +1595,7 @@ ORDENES = {'limpieza': limpieza, 'borra_grabacion': borra_grabacion, 'estado': l
            'revisa_grabaciones': revisa_grabaciones, 'prueba_iptv': prueba_iptv,
            'canales': canales, 'comprueba_canales': comprueba_canales, 'internet': internet, 'velocidad': velocidad,
            'red': red, 'red_ajusta': red_ajusta, 'copia': copia, 'reinicia_agente': reinicia_agente, 'actualiza_guia': actualiza_guia,
-           'salud': salud, 'sensores': sensores, 'sensor_nombre': sensor_nombre}
+           'salud': salud, 'sensores': lambda a: (lee_sensores(), sensores())[1], 'sensor_nombre': sensor_nombre}
 
 
 # ---------------- ntfy ----------------
