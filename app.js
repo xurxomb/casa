@@ -168,6 +168,7 @@
     if (s.mac.ip && s.mac.ip !== '192.168.1.40') p.push(['bad', `El Mac tiene otra IP: ${s.mac.ip}`]);
     if (s.disco && s.disco.libre < 15e9) p.push(['bad', `Solo quedan ${GB(s.disco.libre)} GB libres`]);
     else if (s.disco && s.disco.libre < 40e9) p.push(['warn', `Quedan ${GB(s.disco.libre)} GB libres`]);
+    if (s.externo && !s.externo.ok) p.push(['warn', `El disco externo no está conectado${s.externo.pend ? `: ${s.externo.pend} ${s.externo.pend > 1 ? 'grabaciones esperan' : 'grabación espera'} en el Mac` : ''}`]);
     if (!s.energia.cargador) p.push(['warn', `Sin cargador: batería al ${s.energia.bateria} %`]);
     if (!s.energia.despierto) p.push(['warn', 'El Mac se dormirá al cerrar la tapa']);
     if (s.guia.ultima && Date.now() - Date.parse(s.guia.ultima.replace(' ', 'T')) > 26 * 36e5) p.push(['warn', `La guía no se actualiza desde ${s.guia.ultima}`]);
@@ -266,8 +267,8 @@
       disk = tile(`h2 disk ${dl === 'bad' ? 'bad' : ''}`, 'Disco del Mac', `de ${GB(s.disco.total)} GB${(s.discos || []).length ? ` · + ${s.discos.length} externo${s.discos.length > 1 ? 's' : ''}` : ''}`, `<button class="rbtn" data-act="clean" aria-label="Limpiar disco" title="Limpiar disco">${ico('sparkle')}</button>`,
         `${badge(dl, dl === 'ok' ? 'Con espacio' : dl === 'warn' ? 'Se va llenando' : 'Casi lleno')}
         ${gauge(used, `<b>${GB(s.disco.libre)}<span class="u">GB</span></b><small>libres</small>`)}
-        <div class="legend"><span><i></i>Usado ${Math.round(used * 100)} %</span><span><i class="d"></i>Grabaciones ${GB(s.disco.grabaciones || 0)} GB</span></div>
-        ${(s.discos || []).map((d) => `<div class="ext"><div class="row"><b>${ico('disk')}${esc(d.n)}</b><small>${GB(d.libre)} de ${GB(d.total)} GB libres</small></div><div class="meter"><b style="width:${Math.round(100 * (1 - d.libre / d.total))}%"></b></div></div>`).join('')}
+        <div class="legend"><span><i></i>Usado ${Math.round(used * 100)} %</span><span><i class="d"></i>${s.externo ? 'Grabaciones aquí' : 'Grabaciones'} ${GB(s.disco.grabaciones || 0)} GB</span></div>
+        ${(s.discos || []).map((d) => `<div class="ext"><div class="row"><b>${ico('disk')}${esc(d.n)}</b><small>${GB(d.libre)} de ${GB(d.total)} GB libres${s.externo?.ok && s.externo.n === d.n ? ` · grabaciones ${GB(s.externo.gr || 0)} GB` : ''}</small></div><div class="meter"><b style="width:${Math.round(100 * (1 - d.libre / d.total))}%"></b></div></div>`).join('')}
         <div class="bk"><span class="si">${ico('save')}</span><div><b>Copia de seguridad</b><small>${s.copia?.ts ? `${day(s.copia.ts)} ${hm(s.copia.ts)} · ${fmtB(s.copia.b)} · guarda ${s.copia.n} de 7 en ${esc(s.copia.dir)}` : 'cada noche a las 4:30'}</small></div>${rbtn('copia', 'save', 'Hacer una copia de seguridad ahora')}</div>`);
     }
 

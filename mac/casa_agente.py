@@ -16,7 +16,7 @@ Cifrado (igual que en app.js):
   texto = deflate(JSON); flujo = HMAC(kEnc, nonce ‖ contador) por bloques; c = texto XOR flujo
   firma = HMAC(kMac, "v1" ‖ nonce ‖ c)   (cifrar y luego firmar)
 """
-import base64, hashlib, hmac, json, os, re, secrets, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
+import base64, fcntl, hashlib, hmac, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
 from datetime import datetime
 
 HOME = os.path.expanduser('~')
@@ -167,6 +167,7 @@ def estado():
     except Exception:
         pass
     s['discos'] = discos()
+    s['externo'] = externo_info()
     s['copia'] = copias_info()
     # servicios
     t0 = time.time(); c = http_code('http://127.0.0.1:32400/identity'); tp = time.time() - t0
@@ -339,6 +340,8 @@ def borra_grabacion(args):
     if me.get('mediaGrabStatus', 'complete') != 'complete':
         return {'texto': 'Se está grabando todavía', 'ok': False}
     files = [p.get('file') for m in it.get('Media') or [] for p in m.get('Part') or [] if p.get('file')]
+    if any(f.startswith(EXT_VOL + '/') for f in files) and not ext_montado():
+        return {'texto': 'Está en el disco externo: conéctalo para borrarla', 'ok': False}
     size = sum(os.path.getsize(f) for f in files if os.path.exists(f))
     titulo = (it.get('grandparentTitle') or it.get('title') or '')
     plex(f'/library/metadata/{rk}', t, 'DELETE')
@@ -1103,6 +1106,7 @@ def casa_vigia():
                 barre_red(nombres=n % 15 == 0)
             except Exception as e:
                 log(f'red: {e}')
+            threading.Thread(target=_al_externo, daemon=True).start()   # una copia de 5 GB tarda: aparte
             try:
                 lee_sensores()
             except Exception as e:
@@ -1161,6 +1165,184 @@ def _operaciones(t):
                         't': md.get('grandparentTitle') or md.get('title') or '', 'ch': ch, 'sid': xe.get(ch, (None, None))[0],
                         'chn': xe.get(ch, (None, None))[1] or f'canal {ch}'})
     return out
+
+
+# ---------------- grabaciones al disco externo ----------------
+# Plex graba siempre en el disco del Mac (si se suelta el cable a mitad de un partido no se pierde nada).
+# Cuando la grabación ha terminado y el revisor la ha mirado, se copia al disco externo, se comprueba byte a
+# byte, se espera a que Plex la vea allí (misma ficha) y solo entonces se borra la del Mac.
+# El acceso al disco lo tiene MiHOME.app (mac/lanzador.c), que es quien arranca este agente.
+EXT_VOL = '/Volumes/EXTERNO'
+EXT_DIR = os.path.join(EXT_VOL, 'Grabaciones')
+INT_DIR = os.path.join(HOME, 'Grabaciones')
+EXT_ST = os.path.join(HOME, 'DVR/casa/externo.json')
+_ext_lock = threading.Lock()
+
+
+def ext_montado():
+    return os.path.ismount(EXT_VOL)
+
+
+def _huella(path):
+    """sha256 leyendo del disco de verdad (sin la caché del sistema)"""
+    h = hashlib.sha256()
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        fcntl.fcntl(fd, 48, 1)   # F_NOCACHE
+        while True:
+            b = os.read(fd, 4 << 20)
+            if not b:
+                return h.hexdigest()
+            h.update(b)
+    finally:
+        os.close(fd)
+
+
+def _copia_segura(src, dst):
+    """copia con nombre provisional, comprueba la huella y le pone el nombre bueno"""
+    tam = os.path.getsize(src)
+    if os.path.exists(dst):
+        if os.path.getsize(dst) == tam and _huella(dst) == _huella(src):
+            return
+        raise RuntimeError('ya hay otro archivo con ese nombre en el disco externo')
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = dst + '.parcial'
+    h = hashlib.sha256()
+    with open(src, 'rb') as a, open(tmp, 'wb') as b:
+        while True:
+            t = a.read(4 << 20)
+            if not t:
+                break
+            h.update(t)
+            b.write(t)
+        b.flush()
+        os.fsync(b.fileno())
+    if os.path.getsize(src) != tam or os.path.getsize(tmp) != tam or _huella(tmp) != h.hexdigest():
+        raise RuntimeError('la copia no coincide con el original')
+    shutil.copystat(src, tmp)
+    os.rename(tmp, dst)
+
+
+def _partes(t, rk):
+    """archivos de una grabación según Plex (None si la ficha ya no existe)"""
+    try:
+        it = plex(f'/library/metadata/{rk}', t)['MediaContainer']['Metadata'][0]
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+    return [p.get('file') for m in it.get('Media') or [] for p in m.get('Part') or []]
+
+
+def _escanea(t, sec, carpeta):
+    plex(f'/library/sections/{sec}/refresh?path=' + urllib.parse.quote(carpeta), t)
+
+
+def _en_uso(t, rk):
+    return any(str(v.get('ratingKey')) == str(rk) for v in plex('/status/sessions', t)['MediaContainer'].get('Metadata', []))
+
+
+def _pendientes_mac(t):
+    """grabaciones terminadas que siguen en el disco del Mac: [(sec, rk, título, archivo, revisada)]"""
+    out = []
+    for d in plex('/library/sections', t)['MediaContainer'].get('Directory', []):
+        dirs = [l.get('path') for l in d.get('Location') or []]
+        if d.get('type') != 'show' or INT_DIR not in dirs or EXT_DIR not in dirs:
+            continue
+        for it in plex(f"/library/sections/{d['key']}/all?type=4", t)['MediaContainer'].get('Metadata', []):
+            for me in it.get('Media') or []:
+                if me.get('mediaGrabStatus', 'complete') != 'complete':
+                    continue
+                for p in me.get('Part') or []:
+                    f = p.get('file') or ''
+                    if f.startswith(INT_DIR + '/') and '/.grab/' not in f and os.path.exists(f) and time.time() - os.path.getmtime(f) > 180:
+                        out.append((d['key'], it['ratingKey'], it.get('grandparentTitle') or it.get('title') or '', f,
+                                    bool(re.search(r'^(✅|⚠️) Grabación (revisada|con fallos):', it.get('summary') or '', re.M))))
+    return out
+
+
+def pasa_al_externo():
+    """cada 5 min: lleva al disco externo lo que ya está terminado y revisado"""
+    if not _ext_lock.acquire(blocking=False):
+        return
+    try:
+        st = _lee_json(EXT_ST, {})
+        t = plex_token()
+        if not t:
+            return
+        if any(o['st'] == 'inprogress' for o in _operaciones(t)):
+            return   # mientras graba, ni copiar ni escanear
+        pend = _pendientes_mac(t)
+        st['pend'] = len(pend)
+        if not ext_montado():
+            if pend and not st.get('av_falta'):
+                st['av_falta'] = int(time.time())
+                avisa_movil('💾 El disco externo no está conectado', f'{len(pend)} grabación(es) esperan en el Mac. Se pasarán solas al conectarlo.', 'floppy_disk', 'default')
+            _guarda_json(EXT_ST, st)
+            return
+        st.pop('av_falta', None)
+        _guarda_json(EXT_ST, st)
+        for sec, rk, titulo, f, revisada in pend:
+            if not revisada and time.time() - os.path.getmtime(f) < 3 * 3600:
+                continue   # que la mire antes el revisor
+            if _en_uso(t, rk):
+                continue
+            tam = os.path.getsize(f)
+            v = os.statvfs(EXT_VOL)
+            if v.f_bavail * v.f_frsize < tam + 5e9:
+                if time.time() - st.get('av_lleno', 0) > 86400:
+                    st['av_lleno'] = int(time.time())
+                    avisa_movil('💾 Disco externo lleno', 'Las grabaciones nuevas se quedan en el Mac. Borra alguna desde MiHOME.', 'floppy_disk', 'high')
+                break
+            dst = os.path.join(EXT_DIR, os.path.relpath(f, INT_DIR))
+            t0 = time.time()
+            _copia_segura(f, dst)
+            _escanea(t, sec, os.path.dirname(dst))
+            visto, fin = False, time.time() + 180
+            while time.time() < fin:
+                ps = _partes(t, rk)
+                if ps is None:
+                    break
+                if dst in ps:
+                    visto = True
+                    break
+                time.sleep(4)
+            if not visto:
+                if ps is None and not os.path.exists(f):   # la han borrado mientras se copiaba: fuera también nuestra copia
+                    os.remove(dst)
+                    log(f'externo: {titulo}: borrada durante la copia')
+                    continue
+                log(f'externo: Plex no ve aún la copia de {titulo}; se queda también en el Mac')
+                continue
+            if _en_uso(t, rk):
+                continue   # alguien ha empezado a verla: el original se quita en la próxima vuelta
+            os.remove(f)
+            for c in (os.path.dirname(f), os.path.dirname(os.path.dirname(f))):
+                if c.startswith(INT_DIR + '/') and all(n == '.DS_Store' for n in os.listdir(c)):
+                    shutil.rmtree(c)
+            _escanea(t, sec, os.path.dirname(f) if os.path.isdir(os.path.dirname(f)) else INT_DIR)
+            st['pend'] = max(0, st.get('pend', 1) - 1)
+            st['ult'] = {'t': titulo, 'ts': int(time.time()), 'b': tam}
+            log(f'externo: {titulo} · {tam / 1e9:.1f} GB pasados en {time.time() - t0:.0f} s')
+        _guarda_json(EXT_ST, st)
+    finally:
+        _ext_lock.release()
+
+
+def _al_externo():
+    try:
+        pasa_al_externo()
+    except Exception as e:
+        log(f'externo: {e}')
+
+
+def externo_info():
+    st = _lee_json(EXT_ST, {})
+    e = {'ok': ext_montado(), 'n': os.path.basename(EXT_VOL), 'pend': st.get('pend', 0), 'ult': st.get('ult')}
+    if e['ok']:
+        du = sh(['du', '-sk', EXT_DIR], timeout=20).split()
+        e['gr'] = int(du[0]) * 1024 if du else 0
+    return e
 
 
 # ---------------- canal de reserva ----------------
