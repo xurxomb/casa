@@ -81,7 +81,7 @@
   }
 
   // ---------- órdenes al Mac ----------
-  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3, canales: 25e3, comprueba_canales: 100e3, internet: 25e3, velocidad: 120e3, red: 25e3, red_ajusta: 25e3, copia: 300e3, reinicia_agente: 25e3, actualiza_guia: 25e3, salud: 220e3, sensores: 25e3, sensor_nombre: 25e3 };
+  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3, canales: 25e3, comprueba_canales: 100e3, internet: 25e3, velocidad: 120e3, red: 25e3, red_ajusta: 25e3, copia: 300e3, reinicia_agente: 25e3, actualiza_guia: 25e3, salud: 220e3, sensores: 120e3, sensor_nombre: 25e3 };
   const seen = new Set();
   async function send(cmd, args = {}) {
     const id = crypto.randomUUID();
@@ -154,6 +154,7 @@
     chip: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21"/>',
     memory: '<rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="M7 10.5v3M11 10.5v3M15 10.5v3M6 17v2.5M18 17v2.5"/>',
     update: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4.5 16.5v2a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-2"/>',
+    bulb: '<path d="M9 18h6M10 21h4M8.6 14.6A6 6 0 1 1 15.4 14.6c-.6.5-.9 1-.9 1.7v1.2h-5v-1.2c0-.7-.3-1.2-.9-1.7z"/>',
     drop: '<path d="M12 3.5s6 6.3 6 10.5a6 6 0 0 1-12 0c0-4.2 6-10.5 6-10.5z"/>',
     link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   };
@@ -251,7 +252,7 @@
     const title = !P.length ? 'Todo en orden' : bad ? (bad > 1 ? `${bad} cosas fallan` : 'Algo falla') : (P.length > 1 ? `${P.length} avisos` : 'Un aviso');
     const tf = s.threadfin;
     const svc = (ic, name, sub, lv, val, btn) => `<div class="sv"><span class="si">${ico(ic)}</span><div><b>${name}</b><small>${sub}</small></div><span class="sval ${lv}">${esc(val)}</span>${btn || '<span></span>'}</div>`;
-    const status = tile(`w2 h2 status ${bad ? 'bad' : ''}`, 'Estado', '', badge(lvl, lvl === 'ok' ? 'Bien' : lvl === 'warn' ? 'Revisar' : 'Falla'),
+    const status = tile(`w2 status ${bad ? 'bad' : ''}`, 'Estado', '', badge(lvl, lvl === 'ok' ? 'Bien' : lvl === 'warn' ? 'Revisar' : 'Falla'),
       `<h2>${title}</h2>${P.length ? `<ul>${P.map(([k, x]) => `<li class="${k}">${esc(x)}</li>`).join('')}</ul>` : `<p>Plex, Threadfin, IPTV, internet y disco funcionan.${now.length ? ' Ahora mismo está grabando.' : ''}</p>`}
       <div class="svc">
         ${svc('mac', 'Mac', `${s.mac.arranque ? `encendido ${up(s.mac.arranque)} · ` : ''}batería ${s.energia.bateria ?? '–'} %${s.energia.cargador ? '' : ' sin cargador'}`, s.energia.despierto ? 'ok' : 'warn', s.energia.despierto ? 'no duerme' : 'se dormirá', rbtn('reinicia_agente', 'restart', 'Reiniciar el agente del Mac', true))}
@@ -264,7 +265,7 @@
     let disk = '';
     if (s.disco) {
       const used = 1 - s.disco.libre / s.disco.total, dl = s.disco.libre < 15e9 ? 'bad' : s.disco.libre < 40e9 ? 'warn' : 'ok';
-      disk = tile(`h2 disk ${dl === 'bad' ? 'bad' : ''}`, 'Disco del Mac', `de ${GB(s.disco.total)} GB${(s.discos || []).length ? ` · + ${s.discos.length} externo${s.discos.length > 1 ? 's' : ''}` : ''}`, `<button class="rbtn" data-act="clean" aria-label="Limpiar disco" title="Limpiar disco">${ico('sparkle')}</button>`,
+      disk = tile(`w2 disk ${dl === 'bad' ? 'bad' : ''}`, 'Disco del Mac', `de ${GB(s.disco.total)} GB${(s.discos || []).length ? ` · + ${s.discos.length} externo${s.discos.length > 1 ? 's' : ''}` : ''}`, `<button class="rbtn" data-act="clean" aria-label="Limpiar disco" title="Limpiar disco">${ico('sparkle')}</button>`,
         `${badge(dl, dl === 'ok' ? 'Con espacio' : dl === 'warn' ? 'Se va llenando' : 'Casi lleno')}
         ${gauge(used, `<b>${GB(s.disco.libre)}<span class="u">GB</span></b><small>libres</small>`)}
         <div class="legend"><span><i></i>Usado ${Math.round(used * 100)} %</span><span><i class="d"></i>${s.externo ? 'Grabaciones aquí' : 'Grabaciones'} ${GB(s.disco.grabaciones || 0)} GB</span></div>
@@ -277,7 +278,7 @@
       ...ult.map((r) => { const p = parseRec(r.t); return `<div class="li"><div><b>${esc(p.name)}</b><small>${[p.comp, p.kind].filter(Boolean).join(' · ') || 'Plex'} · ${r.ini ? day(r.ini) : ''}${r.dur ? ` · ${dur(r.dur)}` : ''}</small>${r.fallo ? `<small class="why">${esc(r.fallo)}</small>` : ''}</div>
         <div class="end"><span class="st ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : 'none'}">${r.ok === true ? 'BIEN' : r.ok === false ? 'FALLOS' : 'SIN REVISAR'}</span>${r.rk ? `<button class="rbtn" data-del="${esc(r.rk)}" data-confirm aria-label="Borrar de Plex y del disco" title="Borrar de Plex y del disco">${ico('trash')}<span>¿Borrar?</span></button>` : ''}</div></div>`; }),
     ];
-    const recs = tile('h2 recs', 'Grabaciones', `${ult.length} hechas${now.length ? ' · 1 grabando' : ''}`, rbtn('revisa_grabaciones', 'scan', 'Revisar grabaciones ahora'),
+    const recs = tile('w2 h2 recs', 'Grabaciones', `${ult.length} hechas${now.length ? ' · 1 grabando' : ''}`, rbtn('revisa_grabaciones', 'scan', 'Revisar grabaciones ahora'),
       recRows.length ? `<div class="list">${recRows.join('')}</div>
         <div class="rfoot"><span><b class="okc">${ult.filter((r) => r.ok === true).length}</b> bien</span><span><b class="badc">${ult.filter((r) => r.ok === false).length}</b> con fallos</span><span><b>${ult.filter((r) => r.ok == null).length}</b> sin revisar</span><span><b>${GB(s.disco?.grabaciones || 0)}</b> GB en disco</span></div>` : `<p class="empty">${s.grab.vinculado ? 'Todavía no hay grabaciones.' : 'Vincula el revisor de grabaciones con Plex para verlas aquí.'}</p>`);
 
@@ -310,7 +311,9 @@
     app.innerHTML = `
       ${actResult ? `<div class="note ${actResult.ok ? 'ok' : 'bad'}"><span>${esc(actResult.texto)}</span>${actResult.ocupado ? `<button class="pill" data-cmd="reinicia_plex:forzar" data-label="Reiniciar Plex igualmente" data-confirm>Reiniciar igualmente</button>` : ''}<button class="x" data-act="note-close" aria-label="Cerrar">✕</button></div>` : ''}
       ${clean ? cleanHtml() : ''}
-      <section class="bento">${status}${disk}${recs}${chanTile()}${nexts}${nextCh}${netTile()}${wifiTile()}${sensTile()}${saludTile()}</section>
+      <h2 class="sec">Casa</h2><section class="bento">${sensTile()}${lucesTile()}${netTile()}${wifiTile()}</section>
+      <h2 class="sec">MacBook</h2><section class="bento">${status}${disk}${saludTile()}</section>
+      <h2 class="sec">Partidos</h2><section class="bento">${nexts}${recs}${nextCh}${chanTile()}</section>
       ${cfg.v ? `<section class="tile w4 feed"><div class="th"><h3>Avisos al móvil<small>últimas 12 h · grabaciones, canales, wifi y servidor</small></h3></div><div class="list" id="feed">${feedHtml()}</div></section>` : ''}`;
     updateSub();
   }
@@ -339,13 +342,13 @@
   // ---------- salud del Mac ----------
   function saludTile() {
     const h = SAL, btn = rbtn('salud:buscar', 'update', 'Buscar actualizaciones de macOS ahora');
-    if (!h) return tile('w2 health', 'Salud del Mac', 'batería, temperatura y sistema', btn, '<p class="empty">Todavía no hay datos: llegan con la próxima actualización.</p>');
+    if (!h) return tile('w4 health', 'Salud del Mac', 'batería, temperatura y sistema', btn, '<p class="empty">Todavía no hay datos: llegan con la próxima actualización.</p>');
     const b = h.bat || {}, t = h.temp || {};
     const avisos = [b.cap && b.cap < 80 && 'batería gastada', t.chip > 90 && 'chip muy caliente', h.term !== 'ok' && 'el Mac se frena por calor', h.smart && h.smart !== 'Verified' && 'aviso del disco'].filter(Boolean);
     const upd = h.upd || [];
     const lv = avisos.length ? 'warn' : 'ok';
     const sv = (ic, name, sub, cls, val) => `<div class="sv"><span class="si">${ico(ic)}</span><div><b>${name}</b><small>${sub}</small></div><span class="sval ${cls}">${val}</span><span></span></div>`;
-    return tile(`w2 health ${avisos.length ? '' : ''}`, 'Salud del Mac', `macOS ${esc(h.macos || '')}`, btn,
+    return tile(`w4 health ${avisos.length ? '' : ''}`, 'Salud del Mac', `macOS ${esc(h.macos || '')}`, btn,
       `${badge(lv, avisos.length ? `Ojo: ${avisos.join(', ')}` : 'Todo sano')}
       <div class="hstats">
         <div class="mini"><small>${ico('battery')}Batería</small><b>${b.cap ?? '–'}<span class="u">%</span></b><em>${b.cic != null ? `${b.cic} ciclos` : ''}${b.est ? ` · ${b.est === 'Good' ? 'bien' : esc(b.est)}` : ''}</em></div>
@@ -365,7 +368,7 @@
   function sensTile() {
     const d = SEN, ss = d?.s || [];
     const sub = `${ss.length ? `${ss.length} sensor${ss.length > 1 ? 'es' : ''} ` : ''}Qingping · desde Casa de Apple cada 5 min`;
-    const btn = rbtn('sensores', 'scan', 'Actualizar los sensores');
+    const btn = rbtn('sensores:ya', 'scan', 'Leer los sensores ahora');
     const MSG = {
       sin_atajo: 'El Mac no encuentra los atajos con los que pide a Casa la temperatura y la humedad. ¿Se han borrado o cambiado de nombre en la app Atajos?',
       error: 'Ningún sensor responde: ejecuta en el Mac los atajos «Get state…» y «MiHOME sensores» (puede que pidan permiso para acceder a Casa).',
@@ -380,6 +383,18 @@
     return tile('w2 sens', 'Temperatura y humedad', sub, btn,
       `${msg ? `${badge('warn', ss.length ? 'Sin datos nuevos' : d?.estado === 'sin_atajo' ? 'Faltan los atajos' : 'Sin sensores')}<p class="empty">${esc(msg)}</p>` : ''}
       ${ss.length ? `<div class="sns">${ss.map(row).join('')}</div>${axis24(d.ini)}` : ''}`);
+  }
+  // ---------- luces (bombillas WiZ): solo lectura ----------
+  function lucesTile() {
+    const z = SEN?.luces, ls = z?.l || [], on = ls.filter((x) => x.o).length;
+    const btn = rbtn('sensores', 'scan', 'Actualizar las luces');
+    const row = (x, i) => {
+      const n = x.n || `Luz ${i + 1}`, pct = x.o && x.i != null ? x.i : 0;
+      return `<div class="lz ${x.o ? 'on' : x.o === false ? '' : 'off'}"><span class="si">${ico('bulb')}</span><div><div class="lzh"><b>${esc(n)}</b><button class="ib" data-dev="${esc(x.m)}" data-dn="${esc(x.n)}" aria-label="Poner nombre a ${esc(n)}" title="Poner nombre">${ico('pen')}</button></div><div class="meter"><b style="width:${pct}%"></b></div></div>
+        <span class="lzv">${x.o ? (x.i != null ? `${x.i}<span class="u">%</span>` : 'Encendida') : `<em>${x.o === false ? 'Apagada' : 'Sin corriente'}</em>`}</span></div>`;
+    };
+    return tile('w2 luces', 'Luces', ls.length ? `${on ? `${on} de ${ls.length} encendida${on === 1 ? '' : 's'}` : 'todas apagadas'} · ${ago(z.u)}` : 'bombillas WiZ', btn,
+      ls.length ? `<div class="lzs">${ls.map(row).join('')}</div>` : '<p class="empty">Todavía no hay datos de las luces.</p>');
   }
   async function sensAct(args) {
     toast('Guardando el nombre…');
@@ -437,7 +452,7 @@
   }
   async function devAct(args, label) {
     toast(`${label}…`);
-    try { const r = await send('red_ajusta', args); if (r.d) { RED = r; store.set('red', r); } render(); } catch (e) { toast(e.message); }
+    try { const r = await send('red_ajusta', args); if (r.d) { RED = r; store.set('red', r); const l = SEN?.luces?.l?.find((x) => x.m === args.m); if (l && 'nombre' in args) { l.n = args.nombre.trim(); store.set('sensores', SEN); } } render(); } catch (e) { toast(e.message); }
   }
 
   // ---------- limpiar el disco ----------
@@ -482,7 +497,7 @@
       S = await send('estado'); store.set('last', S);
       if (manual) toast('Actualizado');
       render();
-      for (const [c, set] of [['canales', (r) => { CH = r; }], ['internet', (r) => { NET = r; }], ['red', (r) => { RED = r; }], ['salud', (r) => { SAL = r; }], ['sensores', (r) => { SEN = r; }]]) {
+      for (const [c, set] of [['sensores', (r) => { SEN = r; }], ['red', (r) => { RED = r; }], ['internet', (r) => { NET = r; }], ['salud', (r) => { SAL = r; }], ['canales', (r) => { CH = r; }]]) {
         try { const r = await send(c); set(r); store.set(c, r); render(); } catch { /* se queda con lo último */ }
       }
     } catch (e) { toast(e.message); }
@@ -521,6 +536,7 @@
       if (r.filas) { CH = r; store.set('canales', r); }
       if (r.s && 'caido' in r) { NET = r; store.set('internet', r); }
       if (r.d) { RED = r; store.set('red', r); }
+      if (cmd === 'sensores' && r.s) { SEN = r; store.set('sensores', r); }
       if (cmd === 'salud') { SAL = r; store.set('salud', r); }
       if (r.copia && S) { S.copia = r.copia; store.set('last', S); }
       actResult = r;

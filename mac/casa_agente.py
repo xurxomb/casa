@@ -866,6 +866,9 @@ def _guarda_red(r):
     os.replace(tmp, RED)
 
 
+ARP = os.path.join(HOME, 'DVR/casa/arp.txt')
+
+
 def _wiz(bcast):
     w = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     w.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -881,6 +884,60 @@ def _wiz(bcast):
     finally:
         w.close()
     return out
+
+
+def luces():
+    """estado de las bombillas WiZ, preguntándoselo a ellas por la wifi (solo lectura); las que no contestan no tienen corriente"""
+    r = _red()
+    con = {m: {'ip': d.get('ip')} for m, d in r.items() if d.get('n') == 'Bombilla WiZ'}
+    ip = sh(['ipconfig', 'getifaddr', 'en0']).strip()
+    if not ip:
+        return None
+    w = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    w.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    vivas = {}
+    try:
+        for _ in range(3):   # UDP: si se pierde un mensaje, se vuelve a preguntar
+            for d in {ip.rsplit('.', 1)[0] + '.255', *(c['ip'] for c in con.values() if c['ip'])}:
+                try:
+                    w.sendto(b'{"method":"getPilot","params":{}}', (d, 38899))
+                except OSError:
+                    pass   # sin ruta: está apagada en el interruptor
+            fin = time.time() + 0.8
+            while time.time() < fin:
+                w.settimeout(max(0.05, fin - time.time()))
+                try:
+                    p = json.loads(w.recvfrom(2048)[0]).get('result') or {}
+                except (OSError, ValueError):
+                    continue
+                mac = str(p.get('mac', '')).lower()
+                if re.fullmatch(r'[0-9a-f]{12}', mac) and 'state' in p:
+                    vivas[':'.join(mac[i:i + 2] for i in range(0, 12, 2))] = p
+            if con and all(m in vivas for m in con):
+                break
+    finally:
+        w.close()
+    out = []
+    for m in sorted({*con, *vivas}):
+        p, d = vivas.get(m), r.get(m, {})
+        out.append({'m': m, 'n': d.get('a') or '', 'o': bool(p['state']) if p else None, 'i': p.get('dimming') if p else None})
+    return {'u': int(time.time()), 'l': out}
+
+
+def _arp():
+    """tabla de dispositivos de la red. macOS se la da vacía a lo que arranca desde MiHOME.app (necesario para el disco
+    externo), así que la escribe una tarea aparte, com.xurxo.arp, que solo hace «arp -an»"""
+    t = time.time()
+    sh(['launchctl', 'kickstart', f'gui/{os.getuid()}/com.xurxo.arp'])
+    for _ in range(20):
+        time.sleep(0.25)
+        try:
+            if os.path.getmtime(ARP) >= t - 0.01 and os.path.getsize(ARP):
+                time.sleep(0.25)
+                return open(ARP).read()
+        except OSError:
+            pass
+    return ''
 
 
 def barre_red(nombres=False):
@@ -902,7 +959,7 @@ def barre_red(nombres=False):
     yo = (re.search(r'ether (\S+)', sh(['ifconfig', 'en0'])) or [None, ''])[1]
     ahora = int(time.time())
     vistos = {}
-    for d_ip, mac in re.findall(r'\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-f:]+) on en0', sh(['arp', '-an'])):
+    for d_ip, mac in re.findall(r'\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-f:]+) on en0', _arp()):
         if mac.startswith('ff:ff') or d_ip.endswith('.255') or mac.startswith('1:0:5e'):
             continue
         mac = ':'.join(x.zfill(2) for x in mac.split(':'))
@@ -1642,7 +1699,19 @@ def sensores(args=None):
         out.append({'m': mac, 'n': h['nombres'].get(mac) or qp.get('n') or '', 'off': qp.get('off'), 'ri': qp.get('ri'), 't': tc, 'h': hr, 'b': next((m[3] for m in reversed(ms) if m[3] is not None), None),
                     'u': ts, 'lo': min(temps), 'hi': max(temps),
                     'st': [round(sum(x) / len(x) * 10) if x else None for x in tt], 'sh': [round(sum(x) / len(x)) if x else None for x in hh]})
-    return {'ini': ini, 'paso': PASO, 's': out, 'estado': h.get('estado'), 'leido': h.get('leido')}
+    try:
+        lz = luces()
+    except Exception as e:
+        log(f'luces: {e}')
+        lz = None
+    return {'ini': ini, 'paso': PASO, 's': out, 'estado': h.get('estado'), 'leido': h.get('leido'), 'luces': lz}
+
+
+def casa_ahora(args):
+    """sensores (lo último leído; con «ya», se leen otra vez) y luces (siempre al momento)"""
+    if args.get('ya'):
+        lee_sensores()
+    return {**sensores(), 'texto': 'Sensores leídos' if args.get('ya') else 'Luces al día', 'ok': True}
 
 
 def sensor_nombre(args):
@@ -1816,7 +1885,7 @@ ORDENES = {'limpieza': limpieza, 'borra_grabacion': borra_grabacion, 'estado': l
            'revisa_grabaciones': revisa_grabaciones, 'prueba_iptv': prueba_iptv,
            'canales': canales, 'comprueba_canales': comprueba_canales, 'internet': internet, 'velocidad': velocidad,
            'red': red, 'red_ajusta': red_ajusta, 'copia': copia, 'reinicia_agente': reinicia_agente, 'actualiza_guia': actualiza_guia,
-           'salud': salud, 'sensores': lambda a: (lee_sensores(), sensores())[1], 'sensor_nombre': sensor_nombre}
+           'salud': salud, 'sensores': casa_ahora, 'sensor_nombre': sensor_nombre}
 
 
 # ---------------- ntfy ----------------
