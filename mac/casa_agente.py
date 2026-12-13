@@ -1416,7 +1416,13 @@ def pasa_al_externo():
             for c in (os.path.dirname(f), os.path.dirname(os.path.dirname(f))):
                 if c.startswith(INT_DIR + '/') and all(n == '.DS_Store' for n in os.listdir(c)):
                     shutil.rmtree(c)
-            _escanea(t, sec, os.path.dirname(f) if os.path.isdir(os.path.dirname(f)) else INT_DIR)
+            # repaso de la biblioteca entera: si solo se mira la carpeta del Mac, Plex da por perdida la del mismo nombre en
+            # el externo y borra la ficha
+            plex(f'/library/sections/{sec}/refresh', t)
+            time.sleep(15)
+            if not _partes(t, rk):
+                log(f'externo: Plex ha perdido la ficha de {titulo}; repaso otra vez')
+                plex(f'/library/sections/{sec}/refresh', t)
             st['pend'] = max(0, st.get('pend', 1) - 1)
             st['ult'] = {'t': titulo, 'ts': int(time.time()), 'b': tam}
             log(f'externo: {titulo} · {tam / 1e9:.1f} GB pasados en {time.time() - t0:.0f} s')
