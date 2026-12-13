@@ -1502,7 +1502,9 @@ def avisa_grabaciones():
 # Los CGG3T son la versión HomeKit por Bluetooth: hablan solo con el Apple TV (central de Casa) y van cifrados.
 # Se leen con un atajo de Atajos, «MiHOME sensores», que pide a Casa la temperatura y la humedad de cada uno
 # y devuelve una línea por sensor:  Nombre|temperatura|humedad[|batería]
+# o solo los números seguidos (temperatura y humedad de cada uno) en el orden de ATAJO_ORDEN.
 ATAJO = 'MiHOME sensores'
+ATAJO_ORDEN = ('Principal', 'Salón', 'Teo')
 SENS = os.path.join(HOME, 'DVR/casa/sensores.json')
 
 
@@ -1514,6 +1516,11 @@ def _num(x):
 def _lee_atajo(txt):
     """«Principal|20,1 °C|53 %|100 %» → [(id, nombre, temp, hum, bat)]"""
     out = []
+    if '|' not in txt:
+        ns = re.findall(r'-?\d+(?:[.,]\d+)?', txt)
+        if len(ns) != 2 * len(ATAJO_ORDEN):
+            return []   # incompleto: mejor nada que datos cambiados de sensor
+        txt = '\n'.join(f'{n}|{ns[2 * i]}|{ns[2 * i + 1]}' for i, n in enumerate(ATAJO_ORDEN))
     for l in txt.splitlines():
         p = [x.strip() for x in l.split('|')]
         if len(p) < 3 or not p[0] or _num(p[1]) is None:
