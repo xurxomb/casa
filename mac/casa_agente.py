@@ -1096,7 +1096,7 @@ def casa_vigia():
             vigila_grabacion()
         except Exception as e:
             log(f'vigila grabación: {e}')
-        for nombre, f in (('avisos de grabaciones', avisa_grabaciones), ('canal de reserva', revisa_reserva)):
+        for nombre, f in (('avisos de grabaciones', avisa_grabaciones), ('destino', ajusta_destino), ('canal de reserva', revisa_reserva)):
             try:
                 f()
             except Exception as e:
@@ -1168,9 +1168,10 @@ def _operaciones(t):
 
 
 # ---------------- grabaciones al disco externo ----------------
-# Plex graba siempre en el disco del Mac (si se suelta el cable a mitad de un partido no se pierde nada).
-# Cuando la grabación ha terminado y el revisor la ha mirado, se copia al disco externo, se comprueba byte a
-# byte, se espera a que Plex la vea allí (misma ficha) y solo entonces se borra la del Mac.
+# Por defecto Plex graba directo en el disco externo; si no está conectado o no le cabe, en el del Mac.
+# ajusta_destino() lo decide cada minuto para las grabaciones que aún no han empezado.
+# Lo que se haya quedado en el Mac pasa después al externo: cuando la grabación ha terminado y el revisor la ha
+# mirado, se copia, se comprueba byte a byte, se espera a que Plex la vea allí (misma ficha) y solo entonces se borra la del Mac.
 # El acceso al disco lo tiene MiHOME.app (mac/lanzador.c), que es quien arranca este agente.
 EXT_VOL = '/Volumes/EXTERNO'
 EXT_DIR = os.path.join(EXT_VOL, 'Grabaciones')
@@ -1181,6 +1182,44 @@ _ext_lock = threading.Lock()
 
 def ext_montado():
     return os.path.ismount(EXT_VOL)
+
+
+def ajusta_destino():
+    """cada minuto: las grabaciones por empezar van al disco externo, o al del Mac si no está o no tiene sitio"""
+    t = plex_token()
+    if not t:
+        return
+    ok = ext_montado() and os.path.isdir(EXT_DIR)
+    if ok:
+        v = os.statvfs(EXT_VOL)
+        ok = v.f_bavail * v.f_frsize > 12e9
+    quiero = EXT_DIR if ok else INT_DIR
+    ids = {}
+    for d in plex('/library/sections', t)['MediaContainer'].get('Directory', []):
+        loc = {l.get('path'): l.get('id') for l in d.get('Location') or []}
+        if INT_DIR in loc and EXT_DIR in loc:
+            ids[str(d['key'])] = loc[quiero]
+    if not ids:
+        return
+    ver = lambda: plex('/media/subscriptions?includeGrabs=1', t)['MediaContainer'].get('MediaSubscription', [])
+    cambiar = [b['key'] for b in ver() if str(b.get('targetLibrarySectionID')) in ids and b.get('locationPath') != quiero
+               and b.get('MediaGrabOperation') and not any(o.get('status') == 'inprogress' for o in b['MediaGrabOperation'])]
+    if not cambiar:
+        _dest_mal.clear()
+        return
+    for k in cambiar:
+        sec = next(str(b['targetLibrarySectionID']) for b in ver() if b['key'] == k)
+        plex(f'/media/subscriptions/{k}?targetSectionLocationID={ids[sec]}', t, 'PUT')
+    quedan = {b['key'] for b in ver() if b['key'] in cambiar and b.get('locationPath') != quiero}
+    for k in cambiar:
+        if k not in quedan:
+            log(f'destino: la grabación {k} irá a {quiero}')
+        elif k not in _dest_mal:
+            _dest_mal.add(k)
+            log(f'destino: Plex no deja cambiar la grabación {k} a {quiero}')
+
+
+_dest_mal = set()
 
 
 def _huella(path):
@@ -1500,16 +1539,36 @@ def avisa_grabaciones():
 
 # ---------------- sensores Qingping (HomeKit) ----------------
 # Los CGG3T son la versión HomeKit por Bluetooth: hablan solo con el Apple TV (central de Casa) y van cifrados.
-# Se leen con atajos de Atajos, uno por sensor: «MiHOME Principal», «MiHOME Salón», «MiHOME Teo»… Cada uno pide a Casa
-# la temperatura y la humedad y devuelve los dos números seguidos. Van por separado porque, si un sensor no responde,
-# Atajos corta el atajo entero: así solo falla ese.
+# Se leen con atajos de Atajos, uno por lectura (los nombres son los que les puso Atajos al crearlos). Van por separado
+# porque, si un sensor no responde, Atajos corta el atajo entero: así solo falla esa lectura. Para añadir un sensor basta
+# un atajo «MiHOME <nombre>» que devuelva los dos números seguidos (temperatura y humedad).
 ATAJO_PRE = 'MiHOME '
+LECTURAS = {   # sensor: (atajos de temperatura, atajos de humedad); vale el primero que exista
+    'Principal': (('MiHOME sensores',), ('Get state',)),
+    'Salón': (('Get state 2',), ('Get state 3',)),
+    'Teo': (('Get state 4',), ('Get state 5', 'New Shortcut 2')),
+}
 SENS = os.path.join(HOME, 'DVR/casa/sensores.json')
 
 
-def _num(x):
-    m = re.search(r'-?\d+(?:[.,]\d+)?', x or '')
-    return float(m.group(0).replace(',', '.')) if m else None
+def _corre_atajo(nombre, vale):
+    """ejecuta el atajo hasta dos veces (el Bluetooth de estos sensores falla a veces); lo que devuelva vale(salida) o None"""
+    for _ in range(2):
+        x = vale(sh(['shortcuts', 'run', nombre], timeout=30))
+        if x is not None:
+            return x
+    return None
+
+
+def _lectura(txt, lo, hi):
+    """'20,5°C' → 20.5; None si no hay un único número dentro de lo razonable"""
+    ns = re.findall(r'-?\d+(?:[.,]\d+)?', txt or '')
+    v = float(ns[0].replace(',', '.')) if len(ns) == 1 else None
+    return v if v is not None and lo <= v <= hi else None
+
+
+def _sens_id(nombre):
+    return 'hk:' + re.sub(r'[^a-z0-9]+', '-', nombre.lower().translate(str.maketrans('áéíóúüñ', 'aeiouun'))).strip('-')
 
 
 def _lee_atajo(nombre, txt):
@@ -1517,24 +1576,33 @@ def _lee_atajo(nombre, txt):
     ns = [float(x.replace(',', '.')) for x in re.findall(r'-?\d+(?:[.,]\d+)?', txt)]
     if len(ns) < 2 or not -40 < ns[0] < 60 or not 0 <= ns[1] <= 100:
         return None
-    sid = 'hk:' + re.sub(r'[^a-z0-9]+', '-', nombre.lower().translate(str.maketrans('áéíóúüñ', 'aeiouun'))).strip('-')
-    return sid, nombre, round(ns[0], 1), ns[1], int(ns[2]) if len(ns) > 2 else None
+    return _sens_id(nombre), nombre, round(ns[0], 1), ns[1], int(ns[2]) if len(ns) > 2 else None
 
 
 def lee_sensores():
     h = _lee_json(SENS, {'nombres': {}, 'm': []})
     h['qp'] = h.get('qp') if isinstance(h.get('qp'), dict) else {}
     h['m'] = [m for m in h['m'] if str(m[1]).startswith('hk:')]   # fuera lo de pruebas anteriores
-    atajos = [l.strip() for l in sh(['shortcuts', 'list'], timeout=20).splitlines()
-              if l.startswith(ATAJO_PRE) and l.strip() != 'MiHOME sensores']
-    leidos, fallan = [], []
-    for at in atajos:
-        x = None
-        for _ in range(2):   # el Bluetooth de estos sensores falla a veces: un segundo intento
-            x = _lee_atajo(at[len(ATAJO_PRE):], sh(['shortcuts', 'run', at], timeout=30))
-            if x:
-                break
+    hay = {l.strip() for l in sh(['shortcuts', 'list'], timeout=20).splitlines()}
+    propios = sorted(a for a in hay if a.startswith(ATAJO_PRE) and a != 'MiHOME sensores')
+    hechos = {_sens_id(a[len(ATAJO_PRE):]) for a in propios}
+    atajos, leidos, fallan = list(propios), [], []
+    for at in propios:
+        x = _corre_atajo(at, lambda t, n=at[len(ATAJO_PRE):]: _lee_atajo(n, t))
         leidos.append(x) if x else fallan.append(at)
+    for nombre, (ts, hs) in LECTURAS.items():
+        at, ah = next((a for a in ts if a in hay), None), next((a for a in hs if a in hay), None)
+        if not at or _sens_id(nombre) in hechos:
+            continue
+        atajos.append(at)
+        tc = _corre_atajo(at, lambda t: _lectura(t, -40, 60))
+        hr = _corre_atajo(ah, lambda t: _lectura(t, 0, 100)) if ah else None
+        if tc is None:
+            fallan.append(nombre + ' (temperatura)')
+        else:
+            leidos.append((_sens_id(nombre), nombre, round(tc, 1), hr, None))
+        if hr is None:
+            fallan.append(nombre + ' (humedad)')
     ahora = int(time.time())
     h['estado'] = 'sin_atajo' if not atajos else 'ok' if leidos else 'error'
     if leidos:

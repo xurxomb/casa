@@ -367,8 +367,8 @@
     const sub = `${ss.length ? `${ss.length} sensor${ss.length > 1 ? 'es' : ''} ` : ''}Qingping · desde Casa de Apple cada 5 min`;
     const btn = rbtn('sensores', 'scan', 'Actualizar los sensores');
     const MSG = {
-      sin_atajo: 'Faltan los atajos «MiHOME Principal», «MiHOME Salón» y «MiHOME Teo» en Atajos: el Mac los usa para pedir a Casa la temperatura y la humedad.',
-      error: 'Ningún sensor responde: abre los atajos «MiHOME …» en el Mac y pruébalos (puede que pidan permiso para acceder a Casa).',
+      sin_atajo: 'El Mac no encuentra los atajos con los que pide a Casa la temperatura y la humedad. ¿Se han borrado o cambiado de nombre en la app Atajos?',
+      error: 'Ningún sensor responde: ejecuta en el Mac los atajos «Get state…» y «MiHOME sensores» (puede que pidan permiso para acceder a Casa).',
     };
     const msg = !d || !d.estado ? 'Esperando la primera lectura del Mac.' : MSG[d.estado] || (!ss.length ? 'El atajo no ha devuelto ningún sensor.' : '');
     // los Qingping envían sus datos cada 15–60 min: «viejo» es cuando se salta dos envíos
