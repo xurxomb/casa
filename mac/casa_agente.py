@@ -241,7 +241,7 @@ def grabaciones():
                 m = re.match(r'^(✅|⚠️) Grabación (?:revisada|con fallos): ?(.*)$', it.get('summary') or '', re.M)
                 g['ultimas'].append({'rk': it.get('ratingKey'), 't': (it.get('grandparentTitle') or ''), 'ini': int(md.get('mediaGrabBeginsAt') or it.get('addedAt') or 0),
                                      'dur': round((it.get('duration') or 0) / 1000), 'ok': (m.group(1) == '✅') if m else None,
-                                     'fallo': (m.group(2)[:400] if m and m.group(1) != '✅' else ''), 'visto': bool(it.get('viewCount'))})
+                                     'fallo': (m.group(2)[:400] if m and m.group(1) != '✅' else ''), 'nota': (m.group(2)[:400] if m and m.group(1) == '✅' and m.group(2).startswith('Se ve bien') else ''), 'visto': bool(it.get('viewCount'))})
         g['ultimas'] = sorted(g['ultimas'], key=lambda x: x['ini'], reverse=True)[:5]
     except Exception as e:
         g['error'] = str(e)[:80]
