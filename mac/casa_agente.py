@@ -1500,11 +1500,10 @@ def avisa_grabaciones():
 
 # ---------------- sensores Qingping (HomeKit) ----------------
 # Los CGG3T son la versión HomeKit por Bluetooth: hablan solo con el Apple TV (central de Casa) y van cifrados.
-# Se leen con un atajo de Atajos, «MiHOME sensores», que pide a Casa la temperatura y la humedad de cada uno
-# y devuelve una línea por sensor:  Nombre|temperatura|humedad[|batería]
-# o solo los números seguidos (temperatura y humedad de cada uno) en el orden de ATAJO_ORDEN.
-ATAJO = 'MiHOME sensores'
-ATAJO_ORDEN = ('Principal', 'Salón', 'Teo')
+# Se leen con atajos de Atajos, uno por sensor: «MiHOME Principal», «MiHOME Salón», «MiHOME Teo»… Cada uno pide a Casa
+# la temperatura y la humedad y devuelve los dos números seguidos. Van por separado porque, si un sensor no responde,
+# Atajos corta el atajo entero: así solo falla ese.
+ATAJO_PRE = 'MiHOME '
 SENS = os.path.join(HOME, 'DVR/casa/sensores.json')
 
 
@@ -1513,50 +1512,39 @@ def _num(x):
     return float(m.group(0).replace(',', '.')) if m else None
 
 
-def _lee_atajo(txt):
-    """«Principal|20,1 °C|53 %|100 %» → [(id, nombre, temp, hum, bat)]"""
-    out = []
-    if '|' not in txt:
-        ns = re.findall(r'-?\d+(?:[.,]\d+)?', txt)
-        if len(ns) != 2 * len(ATAJO_ORDEN):
-            return []   # incompleto: mejor nada que datos cambiados de sensor
-        txt = '\n'.join(f'{n}|{ns[2 * i]}|{ns[2 * i + 1]}' for i, n in enumerate(ATAJO_ORDEN))
-    for l in txt.splitlines():
-        p = [x.strip() for x in l.split('|')]
-        if len(p) < 3 or not p[0] or _num(p[1]) is None:
-            continue
-        sid = 'hk:' + re.sub(r'[^a-z0-9]+', '-', p[0].lower().translate(str.maketrans('áéíóúüñ', 'aeiouun'))).strip('-')
-        bat = _num(p[3]) if len(p) > 3 else None
-        out.append((sid, p[0], round(_num(p[1]), 1), _num(p[2]), int(bat) if bat is not None else None))
-    return out
+def _lee_atajo(nombre, txt):
+    """'20,5°C\\n53' → (id, nombre, temp, hum, batería o None); None si no están los dos números"""
+    ns = [float(x.replace(',', '.')) for x in re.findall(r'-?\d+(?:[.,]\d+)?', txt)]
+    if len(ns) < 2 or not -40 < ns[0] < 60 or not 0 <= ns[1] <= 100:
+        return None
+    sid = 'hk:' + re.sub(r'[^a-z0-9]+', '-', nombre.lower().translate(str.maketrans('áéíóúüñ', 'aeiouun'))).strip('-')
+    return sid, nombre, round(ns[0], 1), ns[1], int(ns[2]) if len(ns) > 2 else None
 
 
 def lee_sensores():
     h = _lee_json(SENS, {'nombres': {}, 'm': []})
     h['qp'] = h.get('qp') if isinstance(h.get('qp'), dict) else {}
     h['m'] = [m for m in h['m'] if str(m[1]).startswith('hk:')]   # fuera lo de pruebas anteriores
+    atajos = [l.strip() for l in sh(['shortcuts', 'list'], timeout=20).splitlines()
+              if l.startswith(ATAJO_PRE) and l.strip() != 'MiHOME sensores']
+    leidos, fallan = [], []
+    for at in atajos:
+        x = None
+        for _ in range(2):   # el Bluetooth de estos sensores falla a veces: un segundo intento
+            x = _lee_atajo(at[len(ATAJO_PRE):], sh(['shortcuts', 'run', at], timeout=30))
+            if x:
+                break
+        leidos.append(x) if x else fallan.append(at)
     ahora = int(time.time())
-    if ATAJO not in sh(['shortcuts', 'list'], timeout=20).splitlines():
-        h['estado'] = 'sin_atajo'
-    else:
-        sal = os.path.join(HOME, 'DVR/casa/.atajo_sensores.txt')
-        try:
-            os.remove(sal)
-        except OSError:
-            pass
-        sh(['shortcuts', 'run', ATAJO, '--output-path', sal], timeout=60)
-        try:
-            leidos = _lee_atajo(open(sal, errors='ignore').read())
-        except OSError:
-            leidos = []
-        if not leidos:
-            h['estado'] = 'error'
-            log('sensores: el atajo no devolvió datos')
-        else:
-            h['estado'], h['leido'] = 'ok', ahora
-            for sid, nombre, tc, hr, bat in leidos:
-                h['qp'][sid] = {'n': nombre}
-                h['m'].append([ahora, sid, tc, hr, bat])
+    h['estado'] = 'sin_atajo' if not atajos else 'ok' if leidos else 'error'
+    if leidos:
+        h['leido'] = ahora
+    if fallan and fallan != h.get('fallan'):
+        log('sensores: no responden ' + ', '.join(fallan))
+    h['fallan'] = fallan
+    for sid, nombre, tc, hr, bat in leidos:
+        h['qp'][sid] = {'n': nombre}
+        h['m'].append([ahora, sid, tc, hr, bat])
     h['m'] = [m for m in h['m'] if ahora - m[0] < 24 * 3600]
     _guarda_json(SENS, h)
 

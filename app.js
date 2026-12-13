@@ -363,8 +363,8 @@
     const sub = `${ss.length ? `${ss.length} sensor${ss.length > 1 ? 'es' : ''} ` : ''}Qingping · desde Casa de Apple cada 5 min`;
     const btn = rbtn('sensores', 'scan', 'Actualizar los sensores');
     const MSG = {
-      sin_atajo: 'Falta el atajo «MiHOME sensores» en Atajos: el Mac lo usa para pedir a Casa la temperatura y la humedad de cada sensor.',
-      error: 'El atajo «MiHOME sensores» no ha devuelto datos: ábrelo en el Mac y pruébalo (puede que pida permiso para acceder a Casa).',
+      sin_atajo: 'Faltan los atajos «MiHOME Principal», «MiHOME Salón» y «MiHOME Teo» en Atajos: el Mac los usa para pedir a Casa la temperatura y la humedad.',
+      error: 'Ningún sensor responde: abre los atajos «MiHOME …» en el Mac y pruébalos (puede que pidan permiso para acceder a Casa).',
     };
     const msg = !d || !d.estado ? 'Esperando la primera lectura del Mac.' : MSG[d.estado] || (!ss.length ? 'El atajo no ha devuelto ningún sensor.' : '');
     // los Qingping envían sus datos cada 15–60 min: «viejo» es cuando se salta dos envíos
@@ -374,7 +374,7 @@
       <div class="sns-c">${spark((x.st || []).map((v) => (v == null ? null : v / 10)), 'cool')}</div>
       <small>mín. ${coma(x.lo)} · máx. ${coma(x.hi)} °C${x.b != null ? ` · batería ${x.b} %` : ''} · ${x.off ? 'sin conexión · ' : ''}dato ${ago(x.u)}</small></div>`;
     return tile('w2 sens', 'Temperatura y humedad', sub, btn,
-      `${msg ? `${badge('warn', ss.length ? 'Sin datos nuevos' : d?.estado === 'sin_atajo' ? 'Falta el atajo' : 'Sin sensores')}<p class="empty">${esc(msg)}</p>` : ''}
+      `${msg ? `${badge('warn', ss.length ? 'Sin datos nuevos' : d?.estado === 'sin_atajo' ? 'Faltan los atajos' : 'Sin sensores')}<p class="empty">${esc(msg)}</p>` : ''}
       ${ss.length ? `<div class="sns">${ss.map(row).join('')}</div>${axis24(d.ini)}` : ''}`);
   }
   async function sensAct(args) {
