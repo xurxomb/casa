@@ -290,12 +290,16 @@
     const nx = now[0] || next[0];
     const row = nx && CH?.filas?.find((f) => String(f.ch) === String(nx.ch));
     const hechas = row ? [...row.s].filter((c) => 'onxl'.includes(c)).length : 0, okp = row && hechas ? Math.round(100 * [...row.s].filter((c) => c === 'o').length / hechas) : null;
-    const chLvl = !row || !row.u ? '' : row.u === 'o' ? 'ok' : row.u === 'l' ? 'warn' : 'bad';
+    // estado del canal: la última comprobación REAL (las de «sintonizador en uso» no dicen nada del canal)
+    const real = row ? [...(row.s || '')].reverse().find((c) => 'onxl'.includes(c)) : null;
+    const grabando = row && row.u === 's';
+    const chLvl = grabando ? 'ok' : !real ? '' : real === 'o' ? 'ok' : real === 'l' ? 'warn' : 'bad';
+    const chTxt = grabando ? 'Grabando: no se comprueba para no cortar' : !real ? 'Sin comprobar todavía' : real === 'o' ? 'Está emitiendo' : real === 'l' ? 'Emite, pero lento' : real === 'n' ? 'No emite: da el relleno' : 'Canal caído';
     const vs = nx && matchFor(nx), pr = nx && parseRec(nx.t);
     const side = (t, cls) => `<div class="vs-t ${cls}">${t?.l ? `<img class="crest-cu" src="escudos/${esc(t.id)}.${FL.has(+t.id) ? 'svg' : 'png'}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'crest-cu mono',textContent:'${esc((t.a || '?').slice(0, 3))}'}))">` : `<span class="crest-cu mono">${esc((t?.a || '?').slice(0, 3))}</span>`}<b>${esc(t?.s || t?.n || '')}</b></div>`;
     const nextCh = !nx ? tile('w2', 'Canal del próximo partido', 'nada programado', '', '<p class="empty">Cuando programes una grabación, aquí verás si su canal está emitiendo bien.</p>')
       : tile(`w2 chnext ${chLvl === 'bad' ? 'bad' : ''}`, 'Canal del próximo partido', vs ? `${esc(pr.comp || '')}${pr.comp ? ' · ' : ''}${esc(when(nx.ini))}` : esc(pr.name), rbtn('comprueba_canales', 'scan', 'Comprobar los canales ahora'),
-        `${badge(chLvl || 'warn', !row || !row.u ? 'Sin comprobar todavía' : row.u === 'o' ? 'Está emitiendo' : row.u === 'l' ? 'Emite, pero lento' : 'No emite: da el relleno')}
+        `${badge(chLvl || 'warn', chTxt)}
         ${vs ? `<div class="vs">${side(vs.h, 'h')}<div class="vs-m"><span>${esc(hm(Date.parse(vs.d) / 1000))}</span><em>${esc(nx.chn || `canal ${nx.ch}`)}</em></div>${side(vs.a, 'a')}</div>`
           : `<div class="big">${esc(String(nx.ch))}<span class="u">canal</span></div>`}
         <div class="sub">${row ? `${esc(row.g === 'Próximas grabaciones' ? (row.nom || row.v) : `${row.g} ${row.v}`)}${okp != null ? ` · ${okp} % bien en 24 h` : ''}${row.r ? ` · ${esc(row.r)}${row.b != null ? ` a ${coma(row.b)} Mbit/s` : ''}` : ''}` : 'El Mac lo vigilará en cuanto falten menos de 24 h'}</div>
