@@ -8,7 +8,7 @@ solo tienen el Mac y tu móvil: ntfy solo ve texto ilegible.
   · Configuración: ~/DVR/casa/casa.json (0600) — la crea instala.sh
   · Órdenes permitidas: estado, reinicia_threadfin, reinicia_plex, revisa_grabaciones, prueba_iptv,
     borra_grabacion, limpieza, canales, comprueba_canales, internet, velocidad, red, red_ajusta,
-    copia, reinicia_agente, actualiza_guia, salud, sensores, sensor_nombre, informe
+    copia, reinicia_agente, actualiza_guia, salud, sensores, sensor_nombre, informe, luz, apple, todo
   · Nada más se puede ejecutar: no hay órdenes libres.
 
 Cifrado (igual que en app.js):
@@ -16,7 +16,7 @@ Cifrado (igual que en app.js):
   texto = deflate(JSON); flujo = HMAC(kEnc, nonce ‖ contador) por bloques; c = texto XOR flujo
   firma = HMAC(kMac, "v1" ‖ nonce ‖ c)   (cifrar y luego firmar)
 """
-import base64, fcntl, hashlib, hmac, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request, zlib
+import base64, concurrent.futures, fcntl, hashlib, hmac, http.server, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request, zlib
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -902,9 +902,10 @@ def _wiz(bcast):
 
 
 def luces():
-    """estado de las bombillas WiZ, preguntándoselo a ellas por la wifi (solo lectura); las que no contestan no tienen corriente"""
+    """estado de las bombillas WiZ, preguntándoselo a ellas por la wifi; las que no contestan no tienen corriente.
+    Las marcadas con «nl» en red.json no se enseñan"""
     r = _red()
-    con = {m: {'ip': d.get('ip')} for m, d in r.items() if d.get('n') == 'Bombilla WiZ'}
+    con = {m: {'ip': d.get('ip')} for m, d in r.items() if d.get('n') == 'Bombilla WiZ' and not d.get('nl')}
     ip = sh(['ipconfig', 'getifaddr', 'en0']).strip()
     if not ip:
         return None
@@ -935,8 +936,43 @@ def luces():
     out = []
     for m in sorted({*con, *vivas}):
         p, d = vivas.get(m), r.get(m, {})
+        if d.get('nl'):
+            continue
         out.append({'m': m, 'n': d.get('a') or '', 'o': bool(p['state']) if p else None, 'i': p.get('dimming') if p else None})
     return {'u': int(time.time()), 'l': out}
+
+
+def luz(args):
+    """enciende, apaga o cambia la intensidad (10–100 %) de una bombilla WiZ de la casa; el color no se toca"""
+    mac = str(args.get('m', '')).lower()
+    d = _red().get(mac) or {}
+    if d.get('n') != 'Bombilla WiZ' or d.get('nl') or not d.get('ip'):
+        return {'texto': 'No conozco esa luz', 'ok': False}
+    n = d.get('a') or 'La luz'
+    if args.get('i') is not None:
+        par = {'state': True, 'dimming': max(10, min(100, int(args['i'])))}
+    elif isinstance(args.get('o'), bool):
+        par = {'state': args['o']}
+    else:
+        return {'texto': 'Orden de luz no válida', 'ok': False}
+    ok = False
+    w = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for _ in range(3):   # UDP: si se pierde el mensaje, se repite (es la misma orden: no pasa nada)
+            try:
+                w.sendto(json.dumps({'method': 'setPilot', 'params': par}).encode(), (d['ip'], 38899))
+                w.settimeout(1)
+                ok = bool((json.loads(w.recvfrom(2048)[0]).get('result') or {}).get('success'))
+            except (OSError, ValueError):
+                continue
+            if ok:
+                break
+    finally:
+        w.close()
+    if ok:
+        time.sleep(0.3)
+    txt = f"{n}: {par['dimming']} %" if 'dimming' in par else f"{n}: {'encendida' if par['state'] else 'apagada'}"
+    return {'texto': txt if ok else f'{n} no responde: puede que esté cortada en el interruptor', 'ok': ok, 'luces': luces()}
 
 
 def _arp():
@@ -996,6 +1032,7 @@ def barre_red(nombres=False):
                 d['n'] = 'Móvil o tablet'   # dirección privada: lo hacen iPhone y Android
         if nuevos or nombres:
             _pon_nombres_bonjour(r)   # tele, Apple TV, altavoces, iPhone… dicen su nombre por Bonjour
+            _pon_nombres_router(r, vistos, router)
         # olvidar lo que no se ve en 7 días (salvo lo renombrado u oculto)
         r = {k: v for k, v in r.items() if ahora - v.get('u', 0) < 7 * 86400 or v.get('a') or v.get('h')}
         _guarda_red(r)
@@ -1154,7 +1191,7 @@ def vigila_grabacion():
 
 
 def casa_vigia():
-    """hilo: internet, grabaciones y canal de reserva cada minuto; red y sensores cada 5 min; temperatura cada 15;
+    """hilo: internet, grabaciones y canal de reserva cada minuto; red cada 5 min; temperatura cada 15; sensores cada 30;
     copia a las 4:30, velocidad a las 5:30 y actualizaciones de macOS a las 6:10"""
     time.sleep(10)
     hecho = {}
@@ -1179,8 +1216,9 @@ def casa_vigia():
             except Exception as e:
                 log(f'red: {e}')
             threading.Thread(target=_al_externo, daemon=True).start()   # una copia de 5 GB tarda: aparte
+        if n % 30 in (0, 5, 10, 15):   # todos cada 30 min; el que no contesta se reintenta a los 5, 10 y 15 min
             try:
-                lee_sensores()
+                lee_sensores(solo_fallidos=n % 30 != 0)
             except Exception as e:
                 log(f'sensores: {e}')
         if n % 15 == 0:
@@ -1760,15 +1798,26 @@ def _lee_atajo(nombre, txt):
     return _sens_id(nombre), nombre, round(ns[0], 1), ns[1], int(ns[2]) if len(ns) > 2 else None
 
 
-def lee_sensores():
+_sens_lock = threading.Lock()   # dos atajos de Casa a la vez se atascan
+
+
+def lee_sensores(solo_fallidos=False):
+    with _sens_lock:
+        _lee_sensores(solo_fallidos)
+
+
+def _lee_sensores(solo_fallidos):
     h = _lee_json(SENS, {'nombres': {}, 'm': []})
+    if solo_fallidos and not h.get('fallan'):
+        return
+    toca = lambda nombre: not solo_fallidos or any(f == nombre or f.startswith(nombre + ' (') for f in h['fallan'])
     h['qp'] = h.get('qp') if isinstance(h.get('qp'), dict) else {}
     h['m'] = [m for m in h['m'] if str(m[1]).startswith('hk:')]   # fuera lo de pruebas anteriores
     hay = {l.strip() for l in sh(['shortcuts', 'list'], timeout=20).splitlines()}
     propios = sorted(a for a in hay if a.startswith(ATAJO_PRE) and a != 'MiHOME sensores')
     hechos = {_sens_id(a[len(ATAJO_PRE):]) for a in propios}
     atajos, leidos, fallan = list(propios), [], []
-    for at in propios:
+    for at in filter(toca, propios):
         x = _corre_atajo(at, lambda t, n=at[len(ATAJO_PRE):]: _lee_atajo(n, t))
         leidos.append(x) if x else fallan.append(at)
     for nombre, (ts, hs) in LECTURAS.items():
@@ -1776,6 +1825,8 @@ def lee_sensores():
         if not at or _sens_id(nombre) in hechos:
             continue
         atajos.append(at)
+        if not toca(nombre):
+            continue
         tc = _corre_atajo(at, lambda t: _lectura(t, -40, 60))
         hr = _corre_atajo(ah, lambda t: _lectura(t, 0, 100)) if ah else None
         if tc is None:
@@ -1785,7 +1836,8 @@ def lee_sensores():
         if hr is None:
             fallan.append(nombre + ' (humedad)')
     ahora = int(time.time())
-    h['estado'] = 'sin_atajo' if not atajos else 'ok' if leidos else 'error'
+    if not atajos or leidos or not solo_fallidos:
+        h['estado'] = 'sin_atajo' if not atajos else 'ok' if leidos else 'error'
     if leidos:
         h['leido'] = ahora
     if fallan and fallan != h.get('fallan'):
@@ -1793,6 +1845,18 @@ def lee_sensores():
     h['fallan'] = fallan
     for sid, nombre, tc, hr, bat in leidos:
         h['qp'][sid] = {'n': nombre}
+        # desde cuándo da exactamente lo mismo: Casa, si no logra hablar con el sensor, puede repetir el último valor que guardó
+        c = h.setdefault('cambio', {}).get(sid)
+        if not c:
+            ant = [m for m in h['m'] if m[1] == sid]
+            c = [tc, hr, ahora]
+            for m in reversed(ant):
+                if (m[2], m[3]) != (tc, hr):
+                    break
+                c[2] = m[0]
+        elif c[:2] != [tc, hr]:
+            c = [tc, hr, ahora]
+        h['cambio'][sid] = c
         h['m'].append([ahora, sid, tc, hr, bat])
     h['m'] = [m for m in h['m'] if ahora - m[0] < 24 * 3600]
     _guarda_json(SENS, h)
@@ -1821,7 +1885,7 @@ def sensores(args=None):
         temps = [m[1] for m in ms]
         qp = h.get('qp', {}).get(mac, {})
         out.append({'m': mac, 'n': h['nombres'].get(mac) or qp.get('n') or '', 'off': qp.get('off'), 'ri': qp.get('ri'), 't': tc, 'h': hr, 'b': next((m[3] for m in reversed(ms) if m[3] is not None), None),
-                    'u': ts, 'lo': min(temps), 'hi': max(temps),
+                    'u': ts, 'c': (h.get('cambio', {}).get(mac) or [0, 0, None])[2], 'lo': min(temps), 'hi': max(temps),
                     'st': [round(sum(x) / len(x) * 10) if x else None for x in tt], 'sh': [round(sum(x) / len(x)) if x else None for x in hh]})
     try:
         lz = luces()
@@ -1988,6 +2052,10 @@ def bonjour():
         for ip in re.findall(r'\s(\d+\.\d+\.\d+\.\d+)\s', out):
             sv = ips.setdefault(ip, {})
             sv.update(hosts[host])
+    try:
+        _apple_airplay(ips)
+    except Exception as e:
+        log(f'apple: {e}')
     # cuánto se fía uno del nombre: lo de AirPlay, Cast o del propio iPhone es lo más completo
     fuerza = lambda sv: 2 if {'_airplay._tcp', '_googlecast._tcp', '_companion-link._tcp'} & set(sv) else 1
     return {ip: (n, fuerza(sv)) for ip, sv in ips.items() if (n := _bj_nombre(sv))}
@@ -2005,11 +2073,190 @@ def _pon_nombres_bonjour(r):
             d['n'], d['nf'] = n, f   # un nombre peor (el aparato medio dormido) no pisa uno mejor
 
 
+def _pon_nombres_router(r, vistos, router):
+    """para lo que no se anuncia por Bonjour: el nombre con el que el aparato pidió su dirección al router"""
+    for mac in vistos:
+        d = r.get(mac, {})
+        if not router or d.get('nf') or d.get('n') not in (None, 'Móvil o tablet') and not d.get('nr'):
+            continue
+        h = sh(['dig', '+short', '+time=1', '+tries=1', '-x', d['ip'], '@' + router], timeout=4).strip().split('\n')[0].rstrip('.')
+        if not re.fullmatch(r'[\w-]{2,40}', h) or h == d['ip']:
+            continue
+        m = re.fullmatch(r'roborock-vacuum-(\w+)', h, re.I)
+        d['n'], d['nr'] = (f'Robot aspirador Roborock {m.group(1).upper()}' if m else h), True
+
+
+# ---------------- dispositivos Apple ----------------
+# El Apple TV y los HomePod dicen su versión por AirPlay. Los iPhone y iPad no la dicen a nadie: la manda cada uno con el
+# atajo «MiHOME versión» (mac/atajo_version.py) a este puerto, sin salir de la wifi. Solo acepta esos tres datos.
+APPLE = os.path.join(HOME, 'DVR/casa/apple.json')
+APPLE_PUERTO = 34500
+_apple_lock = threading.Lock()
+
+
+def _ver(v):
+    return tuple(int(x) for x in re.findall(r'\d+', v or '')[:3])
+
+
+def apple_recibe(ip, datos):
+    """versión que manda un iPhone o iPad: {v: '27.2.1', m: modelo, n: nombre}"""
+    v = str(datos.get('v', '')).strip()
+    if not re.fullmatch(r'\d{1,2}(\.\d{1,2}){0,2}', v):
+        return False
+    lim = lambda x: re.sub(r'[^\w .,’\'()+-]', '', str(x or '')).strip()[:40]
+    mac = next((m for m, d in _red().items() if d.get('ip') == ip), None)
+    n, m = lim(datos.get('n')), lim(datos.get('m'))
+    with _apple_lock:
+        a = _lee_json(APPLE, {'d': {}})
+        k = mac or 'n:' + n.lower()
+        if k not in a['d'] and len(a['d']) >= 20:
+            return False
+        if a['d'].get(k, {}).get('v') != v:
+            log(f'apple: {n or m or "dispositivo"} · {v}')
+        a['d'][k] = {'n': n, 'md': m, 'v': v, 'u': int(time.time())}
+        _guarda_json(APPLE, a)
+    return True
+
+
+class _Buzon(http.server.BaseHTTPRequestHandler):
+    timeout = 10
+
+    def do_POST(self):
+        ok = False
+        try:
+            n = int(self.headers.get('Content-Length') or 0)
+            if self.path == '/version' and 0 < n < 2000 and self.client_address[0].startswith(self.server.red):
+                d = json.loads(self.rfile.read(n))
+                ok = isinstance(d, dict) and apple_recibe(self.client_address[0], d)
+        except (ValueError, OSError):
+            pass
+        b = ('MiHOME: versión apuntada' if ok else 'MiHOME: datos no válidos').encode()
+        self.send_response(200 if ok else 400)
+        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.send_header('Content-Length', str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def log_message(self, *a):
+        pass
+
+
+def buzon_apple():
+    while True:
+        ip = sh(['ipconfig', 'getifaddr', 'en0']).strip()
+        try:
+            if ip:
+                with http.server.HTTPServer((ip, APPLE_PUERTO), _Buzon) as h:
+                    h.red = ip.rsplit('.', 1)[0] + '.'
+                    log('apple: esperando versiones de iPhone y iPad')
+                    h.serve_forever()
+        except OSError as e:
+            log(f'apple: {e}')
+        time.sleep(60)
+
+
+def apple_ultimas():
+    """última versión publicada por Apple para cada modelo (lista pública de Apple), una vez al día"""
+    d = json.loads(sh(['/usr/bin/curl', '-s', '-m', '20', 'https://gdmf.apple.com/v2/pmv'], timeout=25))
+    ult = {}
+    for x in d['PublicAssetSets']['iOS']:
+        for m in x['SupportedDevices']:
+            if m.startswith(('iPhone', 'iPad', 'AppleTV', 'AudioAccessory')) and _ver(x['ProductVersion']) > _ver(ult.get(m)):
+                ult[m] = x['ProductVersion']
+    if ult:
+        with _apple_lock:
+            a = _lee_json(APPLE, {'d': {}})
+            a['ult'], a['ult_ts'] = ult, int(time.time())
+            _guarda_json(APPLE, a)
+
+
+def _apple_airplay(bj):
+    """lo que AirPlay dice de la versión: Apple TV, HomePod y los iPad que aceptan AirPlay"""
+    with _apple_lock:
+        a = _lee_json(APPLE, {'d': {}})
+        macs = {d.get('ip'): m for m, d in _red().items()}
+        hay = False
+        for ip, sv in bj.items():
+            i, x = sv.get('_airplay._tcp', (None, {}))
+            m = x.get('model', '')
+            if m.startswith(('AppleTV', 'AudioAccessory', 'iPad', 'iPhone')) and _ver(x.get('osvers')) and macs.get(ip):
+                a['d'][macs[ip]] = {'n': i, 'md': m, 'v': x['osvers'], 'u': int(time.time()), 'ap': True}
+                hay = True
+        if hay:
+            _guarda_json(APPLE, a)
+
+
+def apple(args=None):
+    """dispositivos Apple de la casa: versión instalada y si hay una más nueva para ese modelo"""
+    if time.time() - _lee_json(APPLE, {}).get('ult_ts', 0) > 20 * 3600:
+        try:
+            apple_ultimas()
+        except Exception as e:
+            log(f'apple: no pude leer las versiones de Apple ({type(e).__name__})')
+    a, r, out = _lee_json(APPLE, {'d': {}}), _red(), []
+    ult = a.get('ult', {})
+
+    def ultima(tipo, md, v):
+        if md in ult:
+            return ult[md]
+        # sin el modelo exacto: la última de su versión grande y, si ningún modelo se ha quedado en ella, la siguiente
+        vs = [x for m, x in ult.items() if m.startswith(tipo) and _ver(x)[:1] >= _ver(v)[:1]]
+        g = min((_ver(x)[0] for x in vs), default=None)
+        return max((x for x in vs if _ver(x)[0] == g), key=_ver, default=None)
+    for k, d in a['d'].items():
+        if r.get(k, {}).get('n') == 'Este Mac' or time.time() - d['u'] > 30 * 86400:   # 30 días sin dar señales: ya no está
+            continue
+        s = f"{d.get('md', '')} {d.get('n', '')}".lower()
+        tipo, so = next(((t, o) for c, t, o in (('appletv', 'AppleTV', 'tvOS'), ('audioaccessory', 'AudioAccessory', 'HomePod'), ('ipad', 'iPad', 'iPadOS')) if c in s), ('iPhone', 'iOS'))
+        nu = ultima(tipo, d.get('md', ''), d['v'])
+        out.append({'n': r.get(k, {}).get('a') or (f"Apple TV · {d['n']}" if tipo == 'AppleTV' else d.get('n')) or so, 'so': so, 'v': d['v'], 'u': d['u'],
+                    'nu': nu if nu and _ver(nu) > _ver(d['v']) else None, 'k': bool(nu), 'ap': bool(d.get('ap'))})
+    # iPhone y iPad que están en la wifi pero aún no han mandado su versión
+    for k, d in r.items():
+        s = f"{d.get('a') or ''} {d.get('n') or ''}".lower()
+        if k not in a['d'] and not d.get('h') and re.search(r'iphone|ipad', s):
+            out.append({'n': d.get('a') or d.get('n'), 'so': 'iPadOS' if 'ipad' in s else 'iOS', 'v': None, 'u': d.get('u')})
+    h = _lee_json(SALUD, {})
+    mac = sh(['sw_vers', '-productVersion']).strip()
+    out.append({'n': 'Este Mac', 'so': 'macOS', 'v': mac, 'u': int(time.time()), 'mac': True, 'k': h.get('upd') is not None, 'nu': ' · '.join(h.get('upd') or [])[:60] or None})
+    out.sort(key=lambda x: (not x.get('nu'), x['v'] is None, x['n'].lower()))
+    return {'a': out, 'ult_ts': a.get('ult_ts'), 'ts': int(time.time())}
+
+
+def _cupo():
+    """mensajes que ntfy deja enviar hoy desde casa (250 al día, contando los avisos al móvil)"""
+    try:
+        with urllib.request.urlopen(f'{NTFY}/v1/account', timeout=4) as f:
+            return json.load(f)['stats']['messages_remaining']
+    except Exception:
+        return None
+
+
+def todo(args=None):
+    """los datos del panel en un solo mensaje. Pedirlos uno a uno gastaba 14 mensajes de ntfy cada vez"""
+    fs = {'cupo': _cupo, 'estado': estado, 'sensores': sensores, 'red': red, 'apple': apple, 'internet': internet, 'salud': salud, 'canales': canales}
+    out = {}
+    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+        for k, t in {k: ex.submit(f) for k, f in fs.items()}.items():
+            try:
+                out[k] = t.result()
+            except Exception as e:
+                log(f'todo: {k}: {e}')
+    mide = Sobre('A' * 43)
+    out['falta'] = []
+    for k in ('canales', 'red', 'salud', 'apple'):   # si no cabe en un mensaje, el panel pide aparte lo que falte
+        if len(mide.cierra({'dir': 'res', 'id': 'x' * 36, 'ts': 1, 'ok': True, 'cmd': 'todo', 'data': out})) <= 3950:
+            break
+        if out.pop(k, None) is not None:
+            out['falta'].append(k)
+    return out
+
+
 ORDENES = {'limpieza': limpieza, 'borra_grabacion': borra_grabacion, 'estado': lambda a: estado(), 'reinicia_threadfin': reinicia_threadfin, 'reinicia_plex': reinicia_plex,
            'revisa_grabaciones': revisa_grabaciones, 'prueba_iptv': prueba_iptv,
            'canales': canales, 'comprueba_canales': comprueba_canales, 'internet': internet, 'velocidad': velocidad,
            'red': red, 'red_ajusta': red_ajusta, 'copia': copia, 'reinicia_agente': reinicia_agente, 'actualiza_guia': actualiza_guia,
-           'salud': salud, 'sensores': casa_ahora, 'sensor_nombre': sensor_nombre, 'informe': informe}
+           'salud': salud, 'sensores': casa_ahora, 'sensor_nombre': sensor_nombre, 'informe': informe, 'luz': luz, 'apple': apple, 'todo': todo}
 
 
 # ---------------- ntfy ----------------
@@ -2087,4 +2334,5 @@ if __name__ == '__main__':
     else:
         threading.Thread(target=vigia, daemon=True).start()
         threading.Thread(target=casa_vigia, daemon=True).start()
+        threading.Thread(target=buzon_apple, daemon=True).start()
         Agente(conf).escucha()

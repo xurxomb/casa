@@ -81,14 +81,17 @@
   }
 
   // ---------- órdenes al Mac ----------
-  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3, canales: 25e3, comprueba_canales: 100e3, internet: 25e3, velocidad: 120e3, red: 25e3, red_ajusta: 25e3, copia: 300e3, reinicia_agente: 25e3, actualiza_guia: 25e3, salud: 220e3, sensores: 120e3, sensor_nombre: 25e3, informe: 25e3 };
+  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3, canales: 25e3, comprueba_canales: 100e3, internet: 25e3, velocidad: 120e3, red: 25e3, red_ajusta: 25e3, copia: 300e3, reinicia_agente: 25e3, actualiza_guia: 25e3, salud: 220e3, sensores: 120e3, sensor_nombre: 25e3, informe: 25e3, luz: 25e3, apple: 45e3, todo: 60e3 };
   const seen = new Set();
   async function send(cmd, args = {}) {
     const id = crypto.randomUUID();
     const since = Math.floor(Date.now() / 1000) - 3;
     const body = await seal({ dir: 'ord', id, ts: Date.now(), cmd, args });
     const r = await fetch(`${NTFY}/${cfg.t}-ord`, { method: 'POST', body });
-    if (!r.ok) throw new Error(r.status === 429 ? 'ntfy pide calma: demasiadas peticiones, espera un minuto' : `ntfy respondió ${r.status}`);
+    if (!r.ok) {
+      const dia = r.status === 429 && (await r.json().catch(() => ({}))).code === 42908;
+      throw new Error(dia ? 'Se han agotado los mensajes de hoy en ntfy: MiHOME volverá a responder mañana' : r.status === 429 ? 'ntfy pide calma: demasiadas peticiones, espera un minuto' : `ntfy respondió ${r.status}`);
+    }
     const end = Date.now() + (WAIT[cmd] || 25e3);
     let gap = 500;
     while (Date.now() < end) {
@@ -156,6 +159,8 @@
     update: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4.5 16.5v2a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-2"/>',
     bulb: '<path d="M9 18h6M10 21h4M8.6 14.6A6 6 0 1 1 15.4 14.6c-.6.5-.9 1-.9 1.7v1.2h-5v-1.2c0-.7-.3-1.2-.9-1.7z"/>',
     drop: '<path d="M12 3.5s6 6.3 6 10.5a6 6 0 0 1-12 0c0-4.2 6-10.5 6-10.5z"/>',
+    phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.6"/><path d="M11 18.5h2"/>',
+    tv: '<rect x="2.5" y="4.5" width="19" height="12.5" rx="2"/><path d="M8 20.5h8"/>',
     link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   };
   const ico = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
@@ -264,7 +269,7 @@
     return dd === 0 ? 'hoy' : dd === 1 ? 'mañana' : d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' }); };
 
   // ---------- pintar ----------
-  let S = store.get('last'), CH = store.get('canales'), NET = store.get('internet'), RED = store.get('red'), SAL = store.get('salud'), SEN = store.get('sensores'), showHidden = false, busy = false, actResult = null, feed = null, animated = false;
+  let S = store.get('last'), CH = store.get('canales'), NET = store.get('internet'), RED = store.get('red'), SAL = store.get('salud'), SEN = store.get('sensores'), APL = store.get('apple'), showHidden = false, busy = false, actResult = null, feed = null, animated = false;
   const running = new Set();   // órdenes enviadas que aún esperan respuesta (evita mandarlas dos veces)
   const COMP = [[/champions/i, 'Champions'], [/europa league/i, 'Europa League'], [/hypermotion/i, 'LaLiga Hypermotion'], [/laliga|la liga/i, 'LaLiga'], [/prensa/i, 'Rueda de prensa'], [/f1|fórmula/i, 'Fórmula 1']];
   function parseRec(t = '') {
@@ -314,6 +319,7 @@
   const tile = (cls, title, sub, btn, body) => `<article class="tile ${cls}"><div class="th"><h3>${title}${sub ? `<small>${sub}</small>` : ''}</h3>${btn || ''}</div>${body}</article>`;
 
   function render() {
+    if (luzMueve) return;
     const app = $('#app');
     document.body.classList.toggle('unpaired', !cfg);
     if (!cfg) {
@@ -397,7 +403,7 @@
     app.innerHTML = `
       ${actResult ? `<div class="note ${actResult.ok ? 'ok' : 'bad'}"><span>${esc(actResult.texto)}</span>${actResult.ocupado ? `<button class="pill" data-cmd="reinicia_plex:forzar" data-label="Reiniciar Plex igualmente" data-confirm>Reiniciar igualmente</button>` : ''}<button class="x" data-act="note-close" aria-label="Cerrar">✕</button></div>` : ''}
       <div class="vista" data-v="casa">${clean ? cleanHtml() : ''}
-        <h2 class="sec">Dispositivos</h2><section class="bento">${sensTile()}${lucesTile()}${stCasa}${disk}${saludTile()}</section>
+        <h2 class="sec">Dispositivos</h2><section class="bento">${sensTile()}${lucesTile()}${appleTile()}${stCasa}${disk}${saludTile()}</section>
         <h2 class="sec">Red</h2><section class="bento">${netTile()}${wifiTile()}</section>${feedTile('casa', 'wifi, discos y servidor')}</div>
       <div class="vista" data-v="futbol">
         <h2 class="sec">Partidos</h2><section class="bento">${nexts}${recs}${nextCh}${stFut}</section>
@@ -416,12 +422,12 @@
   }
 
   // curva de 24 h (franjas de 15 min; los huecos se quedan en blanco)
-  function spark(vals, cls = '') {
+  function spark(vals, cls = '', salto = 1) {
     const pts = vals.map((v, i) => (v == null ? null : [i, v])).filter(Boolean);
     if (pts.length < 2) return `<div class="spark-e">la curva aparece en cuanto haya datos de un rato</div>`;
     const lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1])), span = Math.max(1e-9, hi - lo) || 1;
-    let d = '', prev = -2;
-    for (const [i, v] of pts) { d += `${i === prev + 1 ? 'L' : 'M'}${(i + .5).toFixed(1)} ${(26 - (hi === lo ? .5 : (v - lo) / span) * 22).toFixed(1)}`; prev = i; }
+    let d = '', prev = -99;
+    for (const [i, v] of pts) { d += `${i - prev <= salto ? 'L' : 'M'}${(i + .5).toFixed(1)} ${(26 - (hi === lo ? .5 : (v - lo) / span) * 22).toFixed(1)}`; prev = i; }
     return `<svg class="spark ${cls}" viewBox="0 0 96 28" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"/></svg>`;
   }
   const axis24 = (ini) => `<div class="ax">${[0, 6, 12, 18, 24].map((h) => `<span>${h === 24 ? 'ahora' : hm(ini + h * 3600)}</span>`).join('')}</div>`;
@@ -455,34 +461,64 @@
   // ---------- sensores Qingping ----------
   function sensTile() {
     const d = SEN, ss = d?.s || [];
-    const sub = `${ss.length ? `${ss.length} sensor${ss.length > 1 ? 'es' : ''} ` : ''}Qingping · desde Casa de Apple cada 5 min`;
+    const sub = `${ss.length ? `${ss.length} sensor${ss.length > 1 ? 'es' : ''} ` : ''}Qingping · desde Casa de Apple cada 30 min`;
     const btn = rbtn('sensores:ya', 'scan', 'Leer los sensores ahora');
     const MSG = {
       sin_atajo: 'El Mac no encuentra los atajos con los que pide a Casa la temperatura y la humedad. ¿Se han borrado o cambiado de nombre en la app Atajos?',
       error: 'Ningún sensor responde: ejecuta en el Mac los atajos «Get state…» y «MiHOME sensores» (puede que pidan permiso para acceder a Casa).',
     };
     const msg = !d || !d.estado ? 'Esperando la primera lectura del Mac.' : MSG[d.estado] || (!ss.length ? 'El atajo no ha devuelto ningún sensor.' : '');
-    // los Qingping envían sus datos cada 15–60 min: «viejo» es cuando se salta dos envíos
-    const viejo = (x) => x.off || Date.now() / 1000 - x.u > Math.max(3600, 2.5 * (x.ri || 900));
+    // se leen cada 30 min: «viejo» es cuando fallan dos lecturas seguidas
+    const viejo = (x) => x.off || Date.now() / 1000 - x.u > Math.max(5400, 2.5 * (x.ri || 900));
+    // Casa puede repetir el último valor que guardó sin haber hablado con el sensor: si lleva 12 h clavado, se avisa
+    const fijo = (x) => (x.c ? x.u - x.c : 0);
+    const nota = (x) => (viejo(x) ? `<small class="snw">Casa no consigue leerlo desde ${hm(x.u)}: es el último dato que dio.</small>`
+      : fijo(x) > 12 * 3600 ? `<small class="snw">Mismo valor desde ${ago(x.c)}: puede que Casa repita un dato guardado.</small>` : '');
     const row = (x, i) => `<div class="sn${viejo(x) ? ' off' : ''}"><div class="snh"><b>${esc(x.n || `Sensor ${i + 1}`)}</b><button class="ib" data-sens="${esc(x.m)}" data-sn="${esc(x.n || '')}" aria-label="Poner nombre" title="Poner nombre">${ico('pen')}</button></div>
       <div class="snv"><span class="tv">${grados(x.t)}</span><span class="hum">${ico('drop')}${x.h != null ? Math.round(x.h) : '–'}<span class="u">%</span></span></div>
-      <div class="sns-c">${spark((x.st || []).map((v) => (v == null ? null : v / 10)), 'cool')}</div>
-      <small>mín. ${coma(x.lo)} · máx. ${coma(x.hi)} °C${x.b != null ? ` · batería ${x.b} %` : ''} · ${x.off ? 'sin conexión · ' : ''}dato ${ago(x.u)}</small></div>`;
+      <div class="sns-c">${spark((x.st || []).map((v) => (v == null ? null : v / 10)), 'cool', 4)}</div>
+      <small>mín. ${coma(x.lo)} · máx. ${coma(x.hi)} °C${x.b != null ? ` · batería ${x.b} %` : ''} · ${x.off ? 'sin conexión · ' : ''}leído ${ago(x.u)}</small>${nota(x)}</div>`;
     return tile('w2 sens', 'Temperatura y humedad', sub, btn,
       `${msg ? `${badge('warn', ss.length ? 'Sin datos nuevos' : d?.estado === 'sin_atajo' ? 'Faltan los atajos' : 'Sin sensores')}<p class="empty">${esc(msg)}</p>` : ''}
       ${ss.length ? `<div class="sns">${ss.map(row).join('')}</div>${axis24(d.ini)}` : ''}`);
   }
-  // ---------- luces (bombillas WiZ): solo lectura ----------
+  // ---------- luces (bombillas WiZ): tocar la bombilla enciende o apaga; la barra cambia la intensidad ----------
+  let luzMueve = false;   // mientras se arrastra una barra no se repinta nada
+  const barra = (v) => Math.round((v - 10) / .9);   // la barra va de 10 a 100: hasta dónde se pinta
   function lucesTile() {
     const z = SEN?.luces, ls = z?.l || [], on = ls.filter((x) => x.o).length;
     const btn = rbtn('sensores', 'scan', 'Actualizar las luces');
     const row = (x, i) => {
-      const n = x.n || `Luz ${i + 1}`, pct = x.o && x.i != null ? x.i : 0;
-      return `<div class="lz ${x.o ? 'on' : x.o === false ? '' : 'off'}"><span class="si">${ico('bulb')}</span><div><div class="lzh"><b>${esc(n)}</b><button class="ib" data-dev="${esc(x.m)}" data-dn="${esc(x.n)}" aria-label="Poner nombre a ${esc(n)}" title="Poner nombre">${ico('pen')}</button></div><div class="meter"><b style="width:${pct}%"></b></div></div>
-        <span class="lzv">${x.o ? (x.i != null ? `${x.i}<span class="u">%</span>` : 'Encendida') : `<em>${x.o === false ? 'Apagada' : 'Sin corriente'}</em>`}</span></div>`;
+      const n = x.n || `Luz ${i + 1}`, hay = x.o != null, p = x.i ?? 100;
+      return `<div class="lz ${x.o ? 'on' : hay ? '' : 'off'}${running.has(`luz${x.m}`) ? ' busy' : ''}"><button class="si" role="switch" aria-checked="${!!x.o}" data-luz="${esc(x.m)}" aria-label="${esc(n)}" title="${x.o ? 'Apagar' : 'Encender'}"${hay ? '' : ' disabled'}>${ico('bulb')}</button><div><div class="lzh"><b>${esc(n)}</b><button class="ib" data-dev="${esc(x.m)}" data-dn="${esc(x.n)}" aria-label="Poner nombre a ${esc(n)}" title="Poner nombre">${ico('pen')}</button></div><input type="range" class="lzr" min="10" max="100" step="5" value="${p}" style="--p:${x.o ? barra(p) : 0}%" data-luzi="${esc(x.m)}" aria-label="Intensidad de ${esc(n)}"${hay ? '' : ' disabled'}></div>
+        <span class="lzv">${x.o ? (x.i != null ? `${x.i}<span class="u">%</span>` : 'Encendida') : `<em>${hay ? 'Apagada' : 'Sin corriente'}</em>`}</span></div>`;
     };
     return tile('w2 luces', 'Luces', ls.length ? `${on ? `${on} de ${ls.length} encendida${on === 1 ? '' : 's'}` : 'todas apagadas'} · ${ago(z.u)}` : 'bombillas WiZ', btn,
       ls.length ? `<div class="lzs">${ls.map(row).join('')}</div>` : '<p class="empty">Todavía no hay datos de las luces.</p>');
+  }
+  async function luzAct(m, args) {
+    const k = `luz${m}`, x = SEN?.luces?.l?.find((y) => y.m === m);
+    if (!x || running.has(k)) { render(); return; }
+    const antes = { o: x.o, i: x.i };
+    running.add(k);
+    if (args.i != null) { x.o = true; x.i = args.i; } else x.o = args.o;   // se ve al momento; si falla, vuelve atrás
+    render();
+    try {
+      const r = await send('luz', { m, ...args });
+      if (r.luces) SEN.luces = r.luces; else Object.assign(x, antes);
+      store.set('sensores', SEN);
+      toast(r.texto);
+    } catch (e) { Object.assign(x, antes); toast(e.message); }
+    running.delete(k);
+    render();
+  }
+  // ---------- dispositivos Apple: versión y si hay otra más nueva ----------
+  function appleTile() {
+    const as = APL?.a || [], pend = as.filter((x) => x.nu).length, sin = as.filter((x) => !x.v).length;
+    const row = (x) => `<div class="sv"><span class="si">${ico(x.mac ? 'mac' : x.so === 'tvOS' || x.so === 'HomePod' ? 'tv' : 'phone')}</span><div><b>${esc(x.n)}</b><small>${x.v ? `${esc(x.so)} ${esc(x.v)} · ${x.mac ? 'ahora' : ago(x.u)}` : 'aún no ha enviado su versión'}</small></div><span class="sval ${x.nu ? 'warn' : x.v && x.k ? 'ok' : ''}">${x.nu ? (x.mac ? 'pendiente' : `hay ${esc(x.nu)}`) : !x.v ? 'falta el atajo' : x.k ? 'al día' : '–'}</span><span></span></div>`;
+    return tile('w2 apple', 'Dispositivos Apple', APL ? 'versión instalada y actualizaciones' : 'iPhone, iPad, Apple TV y Mac', rbtn('apple', 'scan', 'Mirar los dispositivos Apple'),
+      !as.length ? '<p class="empty">Todavía no hay datos: llegan con la próxima actualización.</p>'
+        : `${badge(pend ? 'warn' : 'ok', pend ? `${pend} con actualización pendiente` : sin ? 'Al día los que han informado' : 'Todos al día')}<div class="svc">${as.map(row).join('')}</div>`);
   }
   async function sensAct(args) {
     toast('Guardando el nombre…');
@@ -577,21 +613,26 @@
   }
   function updateSub() {
     const s = S && problemsOf(S, vista), que = vista === 'futbol' ? 'Grabaciones y canales' : 'Dispositivos y red';
-    $('#sub').innerHTML = busy ? 'Preguntando al Mac…' : S ? `${que} · <b>${s.length ? (s.length === 1 ? '1 aviso' : `${s.length} avisos`) : 'todo en orden'}</b> · datos ${ago(S.ts)}` : que;
+    $('#sub').innerHTML = busy ? 'Preguntando al Mac…' : S ? `${que} · <b>${s.length ? (s.length === 1 ? '1 aviso' : `${s.length} avisos`) : 'todo en orden'}</b> · datos ${ago(S.ts)}${ahorra() ? ' · automático en pausa' : ''}` : que;
   }
 
   // ---------- refrescar ----------
+  // los avisos al móvil salen del mismo cupo diario de ntfy: con menos de 80 mensajes ya no se actualiza solo
+  let cupo = null;
+  const ahorra = () => cupo != null && cupo < 80;
   async function refresh(manual = false) {
     if (!cfg || busy) return;
     busy = true; $('#refresh').classList.add('spin'); updateSub();
     loadMF();
     try {
-      S = await send('estado'); store.set('last', S);
+      const PON = { estado: (r) => { S = r; }, sensores: (r) => { SEN = r; }, red: (r) => { RED = r; }, apple: (r) => { APL = r; }, internet: (r) => { NET = r; }, salud: (r) => { SAL = r; }, canales: (r) => { CH = r; } };
+      const pon = (c, r) => { if (!r) return; PON[c](r); store.set(c === 'estado' ? 'last' : c, r); };
+      const t = await send('todo');   // todo en un mensaje: ntfy solo deja 250 al día
+      cupo = t.cupo ?? null;
+      for (const c of Object.keys(PON)) pon(c, t[c]);
       if (manual) toast('Actualizado');
       render();
-      for (const [c, set] of [['sensores', (r) => { SEN = r; }], ['red', (r) => { RED = r; }], ['internet', (r) => { NET = r; }], ['salud', (r) => { SAL = r; }], ['canales', (r) => { CH = r; }]]) {
-        try { const r = await send(c); set(r); store.set(c, r); render(); } catch { /* se queda con lo último */ }
-      }
+      for (const c of t.falta || []) { try { pon(c, await send(c)); render(); } catch { /* se queda con lo último */ } }
     } catch (e) { toast(e.message); }
     busy = false; $('#refresh').classList.remove('spin'); render();
     loadFeed();
@@ -629,6 +670,7 @@
       if (r.s && 'caido' in r) { NET = r; store.set('internet', r); }
       if (r.d) { RED = r; store.set('red', r); }
       if (cmd === 'sensores' && r.s) { SEN = r; store.set('sensores', r); }
+      if (r.a && 'ult_ts' in r) { APL = r; store.set('apple', r); }
       if (cmd === 'salud') { SAL = r; store.set('salud', r); }
       if (r.copia && S) { S.copia = r.copia; store.set('last', S); }
       actResult = r;
@@ -647,6 +689,7 @@
     disarm();
     if (tg.closest('#refresh')) refresh(true);
     const hb = tg.closest('[data-hide]'); if (hb) { devAct({ m: hb.dataset.hide, oculto: hb.dataset.h === '1' }, hb.dataset.h === '1' ? 'Ocultando' : 'Mostrando'); return; }
+    const lb = tg.closest('[data-luz]'); if (lb) { luzAct(lb.dataset.luz, { o: lb.getAttribute('aria-checked') !== 'true' }); return; }
     const sb = tg.closest('[data-sens]'); if (sb) { const n = prompt('Nombre para este sensor (p. ej. Salón):', sb.dataset.sn || ''); if (n !== null) sensAct({ m: sb.dataset.sens, nombre: n }); return; }
     const db = tg.closest('[data-dev]'); if (db) { const n = prompt('Nombre para este dispositivo (vacío = quitar el nombre):', db.dataset.dn || ''); if (n !== null) devAct({ m: db.dataset.dev, nombre: n }, 'Guardando el nombre'); return; }
     if (tg.closest('[data-act="hidden"]')) { showHidden = !showHidden; render(); }
@@ -658,7 +701,13 @@
       store.set('cfg', null); store.set('last', null); location.reload();
     }
   });
+  document.addEventListener('input', (e) => {
+    const l = e.target.closest?.('[data-luzi]'); if (!l) return;
+    luzMueve = true; l.style.setProperty('--p', `${barra(l.value)}%`);
+    l.closest('.lz').querySelector('.lzv').innerHTML = `${l.value}<span class="u">%</span>`;
+  });
   document.addEventListener('change', (e) => {
+    const l = e.target.closest?.('[data-luzi]'); if (l) { luzMueve = false; luzAct(l.dataset.luzi, { i: +l.value }); return; }
     const c = e.target.closest?.('[data-clean]');
     if (!c || !clean?.sel) return;
     const id = c.dataset.clean;
@@ -722,8 +771,8 @@
   if (cfg) {
     refresh();
     // mientras miras el panel, se pone al día cada 3 min (ntfy tiene un límite de mensajes diario)
-    setInterval(() => { if (!document.hidden) refresh(); }, 180e3);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && (!S || Date.now() / 1000 - S.ts > 60)) refresh(); });
+    setInterval(() => { if (!document.hidden && !ahorra()) refresh(); }, 600e3);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && (!S || Date.now() / 1000 - S.ts > (ahorra() ? 3600 : 300))) refresh(); });
     setInterval(updateSub, 20e3);
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
