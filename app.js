@@ -81,7 +81,7 @@
   }
 
   // ---------- órdenes al Mac ----------
-  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3, canales: 25e3, comprueba_canales: 100e3, internet: 25e3, velocidad: 120e3, red: 25e3, red_ajusta: 25e3, copia: 300e3, reinicia_agente: 25e3, actualiza_guia: 25e3, salud: 220e3, sensores: 120e3, sensor_nombre: 25e3 };
+  const WAIT = { estado: 25e3, reinicia_plex: 110e3, reinicia_threadfin: 40e3, prueba_iptv: 45e3, revisa_grabaciones: 25e3, borra_grabacion: 40e3, limpieza: 150e3, canales: 25e3, comprueba_canales: 100e3, internet: 25e3, velocidad: 120e3, red: 25e3, red_ajusta: 25e3, copia: 300e3, reinicia_agente: 25e3, actualiza_guia: 25e3, salud: 220e3, sensores: 120e3, sensor_nombre: 25e3, informe: 25e3 };
   const seen = new Set();
   async function send(cmd, args = {}) {
     const id = crypto.randomUUID();
@@ -214,6 +214,28 @@
   }
   const left = (t) => { const s = t - Date.now() / 1000; if (s <= 0) return 'ya'; const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`; };
 
+  // informe del revisor: se pide al Mac al abrir una grabación
+  const INF = new Map();   // rk → { d } | { e: texto } | { w: true } mientras llega
+  let infOpen = null;
+  function infHtml(rk) {
+    const x = INF.get(rk) || {};
+    if (x.w) return '<p class="inf-m">Pidiendo el informe al Mac…</p>';
+    if (x.e) return `<p class="inf-m">${esc(x.e)}</p>`;
+    if (!x.d) return '';
+    const pie = [x.d.cuando ? `Revisada el ${x.d.cuando.slice(8, 10)}/${x.d.cuando.slice(5, 7)} a las ${x.d.cuando.slice(11)}` : '', x.d.tardo ? `tardó ${Math.max(1, Math.round(x.d.tardo / 60))} min` : '', x.d.bytes ? `${GB(x.d.bytes)} GB` : ''].filter(Boolean).join(' · ');
+    const N = { ok: 'Bien', warn: 'Aviso', bad: 'Fallo', info: 'Nota' };
+    return `<dl>${x.d.lineas.map(([n, a, t]) => `<div class="${N[n] ? n : 'info'}"><dt><i role="img" aria-label="${N[n] || 'Nota'}"></i>${esc(a)}</dt><dd>${esc(t)}</dd></div>`).join('')}</dl><p class="inf-m">${esc(pie)}</p>`;
+  }
+  async function toggleInf(rk) {
+    if (infOpen === rk) { infOpen = null; render(); document.querySelector(`[data-inf="${rk}"]`)?.focus({ preventScroll: true }); return; }
+    infOpen = rk;
+    if (INF.get(rk)?.d || INF.get(rk)?.w) { render(); return; }
+    INF.set(rk, { w: true }); render();
+    try { const r = await send('informe', { rk }); INF.set(rk, r.ok ? { d: r } : { e: r.texto }); } catch (e) { INF.set(rk, { e: e.message }); }
+    render();
+    document.querySelector(`[data-inf="${rk}"]`)?.focus({ preventScroll: true });
+  }
+
   // medidor de rayitas en arco
   function gauge(pct, center, sm = false) {
     const n = sm ? 34 : 46, R = 100, r = sm ? 84 : 82;
@@ -275,8 +297,8 @@
 
     const recRows = [
       ...now.map((r) => `<div class="li"><div><b>${esc(parseRec(r.t).name)}</b><small>grabando · ${esc(r.chn || `canal ${r.ch}`)} · hasta ${hm(r.fin)}</small></div><div class="end"><span class="st bad">● EN DIRECTO</span></div></div>`),
-      ...ult.map((r) => { const p = parseRec(r.t); return `<div class="li"><div><b>${esc(p.name)}</b><small>${[p.comp, p.kind].filter(Boolean).join(' · ') || 'Plex'} · ${r.ini ? day(r.ini) : ''}${r.dur ? ` · ${dur(r.dur)}` : ''}</small>${r.fallo ? `<small class="why">${esc(r.fallo)}</small>` : r.nota ? `<small>${esc(r.nota)}</small>` : ''}</div>
-        <div class="end"><span class="st ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : 'none'}">${r.ok === true ? 'BIEN' : r.ok === false ? (/^Se puede ver/.test(r.fallo || '') ? 'REGULAR' : 'FALLOS') : 'SIN REVISAR'}</span>${r.rk ? `<button class="rbtn" data-del="${esc(r.rk)}" data-confirm aria-label="Borrar de Plex y del disco" title="Borrar de Plex y del disco">${ico('trash')}<span>¿Borrar?</span></button>` : ''}</div></div>`; }),
+      ...ult.map((r) => { const p = parseRec(r.t), inf = r.rk && r.ok != null, op = inf && infOpen === String(r.rk); return `<div class="li"><div><b>${esc(p.name)}</b><small>${[p.comp, p.kind].filter(Boolean).join(' · ') || 'Plex'} · ${r.ini ? day(r.ini) : ''}${r.dur ? ` · ${dur(r.dur)}` : ''}</small>${r.fallo ? `<small class="why">${esc(r.fallo)}</small>` : r.nota ? `<small>${esc(r.nota)}</small>` : ''}${inf ? `<button class="linkb inf-b" data-inf="${esc(r.rk)}" aria-expanded="${op}">${op ? 'Ocultar informe' : 'Ver informe'}</button>` : ''}</div>
+        <div class="end"><span class="st ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : 'none'}">${r.ok === true ? 'BIEN' : r.ok === false ? (/^Se puede ver/.test(r.fallo || '') ? 'REGULAR' : 'FALLOS') : 'SIN REVISAR'}</span>${r.rk ? `<button class="rbtn" data-del="${esc(r.rk)}" data-confirm aria-label="Borrar de Plex y del disco" title="Borrar de Plex y del disco">${ico('trash')}<span>¿Borrar?</span></button>` : ''}</div>${op ? `<div class="inf" aria-live="polite">${infHtml(String(r.rk))}</div>` : ''}</div>`; }),
     ];
     const recs = tile('w2 h2 recs', 'Grabaciones', `${ult.length} hechas${now.length ? ' · 1 grabando' : ''}`, rbtn('revisa_grabaciones', 'scan', 'Revisar grabaciones ahora'),
       recRows.length ? `<div class="list">${recRows.join('')}</div>
@@ -549,6 +571,7 @@
 
   document.addEventListener('click', (e) => {
     const tg = e.target;
+    const inf = tg.closest('[data-inf]'); if (inf) { toggleInf(inf.dataset.inf); return; }
     const del = tg.closest('[data-del]'); if (del) { if (confirmed(del)) delRec(del); return; }
     const cb = tg.closest('[data-cmd]'); if (cb) { if (!cb.hasAttribute('data-confirm') || confirmed(cb)) run(cb); return; }
     disarm();

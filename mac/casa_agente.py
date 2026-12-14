@@ -8,7 +8,7 @@ solo tienen el Mac y tu móvil: ntfy solo ve texto ilegible.
   · Configuración: ~/DVR/casa/casa.json (0600) — la crea instala.sh
   · Órdenes permitidas: estado, reinicia_threadfin, reinicia_plex, revisa_grabaciones, prueba_iptv,
     borra_grabacion, limpieza, canales, comprueba_canales, internet, velocidad, red, red_ajusta,
-    copia, reinicia_agente, actualiza_guia, salud, sensores, sensor_nombre
+    copia, reinicia_agente, actualiza_guia, salud, sensores, sensor_nombre, informe
   · Nada más se puede ejecutar: no hay órdenes libres.
 
 Cifrado (igual que en app.js):
@@ -16,8 +16,9 @@ Cifrado (igual que en app.js):
   texto = deflate(JSON); flujo = HMAC(kEnc, nonce ‖ contador) por bloques; c = texto XOR flujo
   firma = HMAC(kMac, "v1" ‖ nonce ‖ c)   (cifrar y luego firmar)
 """
-import base64, fcntl, hashlib, hmac, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
-from datetime import datetime
+import base64, fcntl, hashlib, hmac, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request, zlib
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 HOME = os.path.expanduser('~')
 CONF = os.environ.get('CASA_CONF') or os.path.join(HOME, 'DVR/casa/casa.json')
@@ -320,6 +321,18 @@ def _prueba_iptv(args):
     ok = mbps > 1.5
     return {'texto': f"{nombre}: {mbps:.1f} Mbit/s, primer dato en {primero or 0:.1f} s" + ('' if ok else ' · muy poca señal'), 'ok': ok,
             'mbps': round(mbps, 1)}
+
+
+def informe(args):
+    """el informe completo del revisor sobre una grabación (se pide al abrirla en MiHOME)"""
+    v = _lee_json(os.path.join(HOME, 'DVR/revisor/revisadas.json'), {}).get(str(args.get('rk', '')))
+    if not v:
+        return {'ok': False, 'texto': 'El revisor todavía no ha mirado esta grabación'}
+    r = v.get('resultado') or {}
+    if not r.get('informe'):
+        return {'ok': False, 'texto': 'Se revisó antes de que hubiera informe detallado'}
+    return {'ok': True, 'cuando': v.get('cuando'), 'tardo': v.get('tardo'), 'bytes': r.get('bytes'),
+            'lineas': [[str(x)[:420] for x in l] for l in r['informe'][:10]]}
 
 
 def borra_grabacion(args):
@@ -1153,7 +1166,7 @@ def casa_vigia():
             vigila_grabacion()
         except Exception as e:
             log(f'vigila grabación: {e}')
-        for nombre, f in (('avisos de grabaciones', avisa_grabaciones), ('destino', ajusta_destino), ('canal de reserva', revisa_reserva)):
+        for nombre, f in (('parar al final', para_al_final), ('avisos de grabaciones', avisa_grabaciones), ('destino', ajusta_destino), ('canal de reserva', revisa_reserva)):
             try:
                 f()
             except Exception as e:
@@ -1220,6 +1233,7 @@ def _operaciones(t):
             ch = str(me.get('channelVcn') or me.get('channelIdentifier') or '')
             out.append({'sub': sub.get('key'), 'st': op.get('status'), 'ini': me.get('beginsAt') or 0, 'fin': me.get('endsAt') or 0,
                         't': md.get('grandparentTitle') or md.get('title') or '', 'ch': ch, 'sid': xe.get(ch, (None, None))[0],
+                        'op': str(op.get('id') or op.get('key') or '').rsplit('/', 1)[-1],
                         'chn': xe.get(ch, (None, None))[1] or f'canal {ch}'})
     return out
 
@@ -1541,6 +1555,107 @@ def revisa_reserva():
     _guarda_json(RESERVA, R)
 
 
+# ---------------- parar la grabación al acabar el partido ----------------
+# Cuando MiFUT da el partido por terminado (FINAL), se graban 5 minutos más y se para. El estado sale del mismo sitio
+# que el de la app (ESPN). Si no se encuentra el partido o no se puede consultar, la grabación sigue hasta su hora.
+FINAL = os.path.join(HOME, 'DVR/casa/finales.json')
+FINAL_EXTRA = 5 * 60
+MIFUT = 'https://xurxomb.github.io/mifut/data/matches.json'
+_mf = {'ts': 0, 'd': None}
+
+
+def _mifut():
+    if not _mf['d'] or time.time() - _mf['ts'] > 3600:
+        try:
+            with urllib.request.urlopen(MIFUT, timeout=15) as r:
+                _mf.update(d=json.load(r), ts=time.time())
+        except Exception:
+            if not _mf['d']:
+                raise
+    return _mf['d']
+
+
+def _palabras(t):
+    t = unicodedata.normalize('NFD', t or '').encode('ascii', 'ignore').decode().lower()
+    return set(re.findall(r'[a-z0-9]+', t))
+
+
+def _partido(o, d):
+    """el partido de MiFUT que se está grabando: tienen que salir los dos equipos en el título y cuadrar la hora"""
+    if re.search(r'resumen|prensa|previa|diferido|repetici', o['t'], re.I):
+        return None
+    pal = _palabras(o['t'])
+    comunes = {'club', 'real', 'city', 'united', 'deportivo', 'racing', 'sporting', 'atletico', 'athletic'}
+
+    def sale(eq):
+        ps = {w for n in (eq.get('n'), eq.get('s')) for w in _palabras(n) if len(w) > 3}
+        return 2 * bool((ps - comunes) & pal) or bool(ps & pal)
+    c = []
+    for m in d.get('matches', []):
+        k = datetime.strptime(m['d'], '%Y-%m-%dT%H:%MZ').replace(tzinfo=timezone.utc).timestamp()
+        if o['ini'] - 2700 <= k <= o['fin']:
+            h, a = sale(d['teams'].get(m['h'], {})), sale(d['teams'].get(m['a'], {}))
+            if h and a:
+                c.append((h + a, k, m))
+    c.sort(key=lambda x: -x[0])
+    if not c or (len(c) > 1 and c[0][0] == c[1][0]):
+        return None   # ninguno, o dudoso: mejor no parar nada
+    return c[0][1], c[0][2]
+
+
+def _acabado(m, d):
+    """¿MiFUT lo marca como FINAL? (misma consulta y misma regla que la app); None si no se sabe"""
+    lg = next((x['espn'] for x in d['comps'] if x['id'] == m['c']), None)
+    dia = datetime.strptime(m['d'], '%Y-%m-%dT%H:%MZ').replace(tzinfo=timezone.utc).astimezone(ZoneInfo('America/New_York'))
+    with urllib.request.urlopen(f'https://site.api.espn.com/apis/site/v2/sports/soccer/{lg}/scoreboard?dates={dia:%Y%m%d}', timeout=15) as r:
+        ev = next((e for e in json.load(r).get('events', []) if str(e['id']) == str(m['id'])), None)
+    if not ev:
+        return None
+    ty = (ev['competitions'][0].get('status') or ev['status']).get('type', {})
+    return ty.get('state') == 'post' and not re.search(r'POSTPONED|CANCEL|ABANDON|SUSPEND', ty.get('name', ''))
+
+
+def para_al_final():
+    """cada minuto: si el partido que se graba ha acabado hace 5 min, para la grabación (Plex guarda lo grabado)"""
+    t = plex_token()
+    if not t:
+        return
+    ops = [o for o in _operaciones(t) if o['st'] == 'inprogress' and re.fullmatch(r'[\w-]+', o['op'])]
+    fin = _lee_json(FINAL, {})
+    antes = json.dumps(fin)
+    fin = {k: v for k, v in fin.items() if k in {o['op'] for o in ops}}
+    for o in ops:
+        ahora = time.time()
+        d = _mifut()
+        p = _partido(o, d)
+        if not p or ahora < p[0] + 95 * 60:
+            continue
+        ac = _acabado(p[1], d)
+        if ac is None:
+            continue
+        if not ac:   # p. ej. se dio por acabado y hay prórroga
+            fin.pop(o['op'], None)
+            continue
+        if o['op'] not in fin:
+            fin[o['op']] = ahora
+            log(f"final: {_nombre_prog(o['t'])} ha acabado; paro la grabación en {FINAL_EXTRA // 60} min")
+        if ahora - fin[o['op']] < FINAL_EXTRA - 5:
+            continue
+        plex(f"/media/grabbers/operations/{o['op']}", t, 'DELETE')
+        if espera(lambda: not any(x['op'] == o['op'] and x['st'] == 'inprogress' for x in _operaciones(t)), 20):
+            fin.pop(o['op'], None)
+            log(f"final: grabación parada · {_nombre_prog(o['t'])}")
+            av = _lee_json(GRAB_AV, {})
+            a = av.get(f"{o['sub']}-{o['ini']}")
+            if a:
+                a['final'] = 1
+                _guarda_json(GRAB_AV, av)
+        else:
+            log(f"final: Plex no ha parado la grabación · {_nombre_prog(o['t'])}; lo reintento")
+    if json.dumps(fin) != antes:
+        _guarda_json(FINAL, fin)
+
+
 # ---------------- avisos de grabaciones al móvil ----------------
 GRAB_AV = os.path.join(HOME, 'DVR/casa/grabaciones_avisos.json')
 
@@ -1594,7 +1709,8 @@ def avisa_grabaciones():
             ini = a.get('empezo') or a.get('ini') or ahora
             n = _cortes_entre(ini, ahora)
             avisa_movil(f"🎬 Grabación terminada: {_nombre_prog(a.get('t', ''))}",
-                        f"{_duracion(ahora - ini)} en {a.get('chn')} · "
+                        # parada al final: sin decir la duración, que delataría una prórroga
+                        (f"Parada sola tras el final, en {a.get('chn')} · " if a.get('final') else f"{_duracion(ahora - ini)} en {a.get('chn')} · ")
                         + (f"{n} corte{'s' if n > 1 else ''} del IPTV, ya reconectado{'s' if n > 1 else ''}" if n else 'sin cortes del IPTV')
                         + '. El revisor la comprobará en unos minutos.', 'clapper,tv', 'default')
     _guarda_json(GRAB_AV, av)
@@ -1891,7 +2007,7 @@ ORDENES = {'limpieza': limpieza, 'borra_grabacion': borra_grabacion, 'estado': l
            'revisa_grabaciones': revisa_grabaciones, 'prueba_iptv': prueba_iptv,
            'canales': canales, 'comprueba_canales': comprueba_canales, 'internet': internet, 'velocidad': velocidad,
            'red': red, 'red_ajusta': red_ajusta, 'copia': copia, 'reinicia_agente': reinicia_agente, 'actualiza_guia': actualiza_guia,
-           'salud': salud, 'sensores': casa_ahora, 'sensor_nombre': sensor_nombre}
+           'salud': salud, 'sensores': casa_ahora, 'sensor_nombre': sensor_nombre, 'informe': informe}
 
 
 # ---------------- ntfy ----------------

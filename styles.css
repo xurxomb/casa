@@ -395,3 +395,14 @@ body.unpaired .tools, body.unpaired .link { display: none; }
 .sn .spark { height: 30px; }
 .sn small { grid-column: 1 / -1; color: var(--t3); font: 11.5px/1.35 var(--mono); }
 .sens .ax { display: flex; justify-content: space-between; margin-top: -4px; color: var(--t3); font: 11px var(--mono); }
+
+/* informe del revisor, desplegado debajo de la grabación */
+.inf-b { margin-top: 4px; padding: 6px 0; }
+.inf { grid-column: 1 / -1; margin-top: 4px; padding: 14px 16px; border-radius: 16px; background: var(--tile-2); }
+.inf dl { margin: 0; display: grid; gap: 12px; }
+.inf dt { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+.inf dt i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--t3); }
+.inf .ok dt i { background: var(--ok); } .inf .warn dt i { background: var(--warn); } .inf .bad dt i { background: var(--bad); }
+.inf dd { margin: 2px 0 0 16px; color: var(--t2); font-size: 13.5px; line-height: 1.45; text-wrap: pretty; }
+.inf .inf-m { margin: 0; color: var(--t2); font-size: 12.5px; }
+.inf dl + .inf-m { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
