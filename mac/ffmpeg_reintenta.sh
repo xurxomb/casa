@@ -14,7 +14,9 @@ trap '[ $hijo -gt 0 ] && kill $hijo 2>/dev/null; exit 0' TERM INT HUP PIPE
 seguidos=0   # cierres rápidos seguidos (ffmpeg duró menos de 20 s)
 while :; do
   ini=$(date +%s)
-  "$FF" "$@" &
+  # Límite de 60 s (de serie son 10): si al IPTV se le pierden unos 10 s justos, ffmpeg dejaba el
+  # hueco en la imagen y lo cerraba en el sonido, que quedaba adelantado (Dépor-Athletic, 13/12/2026).
+  "$FF" -dts_delta_threshold 60 "$@" &
   hijo=$!
   # Si Threadfin mata este script de golpe (kill -9), este vigilante cierra ffmpeg
   # para que no se quede ocupando la única conexión del IPTV.
