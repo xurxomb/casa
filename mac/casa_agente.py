@@ -1205,7 +1205,9 @@ def casa_vigia():
             vigila_grabacion()
         except Exception as e:
             log(f'vigila grabación: {e}')
-        for nombre, f in (('parar al final', para_al_final), ('avisos de grabaciones', avisa_grabaciones), ('destino', ajusta_destino), ('canal de reserva', revisa_reserva)):
+        # para_al_final está desactivada: el 14-12-2026 se vio que el DELETE de Plex solo la marca como cancelada: sigue
+        # grabando hasta su hora y entonces la pasa a la biblioteca. No volver a ponerla sin otra forma de parar, probada.
+        for nombre, f in (('avisos de grabaciones', avisa_grabaciones), ('destino', ajusta_destino), ('canal de reserva', revisa_reserva)):
             try:
                 f()
             except Exception as e:
