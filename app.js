@@ -442,6 +442,8 @@
     const upd = h.upd || [];
     const lv = avisos.length ? 'warn' : 'ok';
     const sv = (ic, name, sub, cls, val) => `<div class="sv"><span class="si">${ico(ic)}</span><div><b>${name}</b><small>${sub}</small></div><span class="sval ${cls}">${val}</span><span></span></div>`;
+    const exts = S?.discos || [];
+    const espacio = (d) => { const u = d.total - d.libre; return `${GB(u)} GB usados · ${GB(d.libre)} GB libres de ${GB(d.total)} GB<span class="meter${d.libre < 40e9 ? ' lleno' : ''}" role="img" aria-label="${Math.round(100 * u / d.total)} % usado"><i style="width:${Math.max(1, Math.round(100 * u / d.total))}%"></i></span>`; };
     return tile(`w4 health ${avisos.length ? '' : ''}`, 'Salud del Mac', `macOS ${esc(h.macos || '')}`, btn,
       `${badge(lv, avisos.length ? `Ojo: ${avisos.join(', ')}` : 'Todo sano')}
       <div class="hstats">
@@ -452,7 +454,9 @@
       <div class="sparkw">${spark(h.serie || [], 'heat')}${axis24(h.ini)}</div>
       <div class="svc">
         ${sv('thermo', 'Temperaturas', `batería ${t.bateria != null ? `${coma(Math.round(t.bateria))} °C` : '–'} · disco ${t.ssd != null ? `${coma(Math.round(t.ssd))} °C` : '–'}`, h.term === 'ok' ? 'ok' : 'warn', h.term === 'ok' ? 'normal' : 'frenado')}
-        ${sv('disk', 'Disco interno', 'estado SMART', h.smart === 'Verified' ? 'ok' : 'bad', h.smart === 'Verified' ? 'sano' : esc(h.smart || '–'))}
+        ${sv('disk', 'Disco interno', S?.disco ? espacio(S.disco) : 'estado SMART', h.smart === 'Verified' ? 'ok' : 'bad', h.smart === 'Verified' ? 'sano' : esc(h.smart || '–'))}
+        ${exts.map((d) => sv('disk', `Disco externo${exts.length > 1 ? ` · ${esc(d.n)}` : ''}`, espacio(d), d.libre < 40e9 ? 'warn' : 'ok', d.libre < 40e9 ? 'casi lleno' : 'conectado')).join('')}
+        ${!exts.length && S?.externo && !S.externo.ok ? sv('disk', 'Disco externo', 'las grabaciones se quedan en el Mac', 'warn', 'no conectado') : ''}
         ${sv('update', 'Actualizaciones', upd.length ? upd.map(esc).join(' · ') : h.upd_ts ? `mirado ${day(h.upd_ts)} ${hm(h.upd_ts)}` : 'se mira cada mañana', upd.length ? 'warn' : h.upd ? 'ok' : '', upd.length ? `${upd.length} pendiente${upd.length > 1 ? 's' : ''}` : h.upd ? 'al día' : '–')}
         ${sv('save', 'Time Machine', h.tm ? `última copia ${day(h.tm)} ${hm(h.tm)}` : 'sin configurar · la copia de MiHOME se hace cada noche', h.tm ? 'ok' : '', h.tm ? 'activa' : 'no')}
       </div>`);

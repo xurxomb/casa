@@ -442,3 +442,6 @@ body:not(.unpaired) .toast { bottom: calc(92px + var(--safe-b)); }
 .inf dl + .inf-m { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 .sn .snw { color: var(--warn); font-family: inherit; font-size: 12.5px; line-height: 1.4; }
 .apple .sval { font-size: 12.5px; }
+.health .meter { display: block; max-width: 420px; height: 6px; margin: 7px 0 2px; border-radius: 99px; background: rgba(255, 225, 200, .14); overflow: hidden; }
+.health .meter i { display: block; height: 100%; border-radius: inherit; background: var(--lime); }
+.health .meter.lleno i { background: var(--warn); }
