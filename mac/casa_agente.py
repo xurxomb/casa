@@ -16,7 +16,7 @@ Cifrado (igual que en app.js):
   texto = deflate(JSON); flujo = HMAC(kEnc, nonce ‖ contador) por bloques; c = texto XOR flujo
   firma = HMAC(kMac, "v1" ‖ nonce ‖ c)   (cifrar y luego firmar)
 """
-import base64, concurrent.futures, fcntl, hashlib, hmac, http.server, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request, zlib
+import base64, concurrent.futures, fcntl, hashlib, hmac, http.server, json, math, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request, zlib
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -1205,9 +1205,7 @@ def casa_vigia():
             vigila_grabacion()
         except Exception as e:
             log(f'vigila grabación: {e}')
-        # para_al_final está desactivada: el 14-12-2026 se vio que el DELETE de Plex solo la marca como cancelada: sigue
-        # grabando hasta su hora y entonces la pasa a la biblioteca. No volver a ponerla sin otra forma de parar, probada.
-        for nombre, f in (('avisos de grabaciones', avisa_grabaciones), ('destino', ajusta_destino), ('canal de reserva', revisa_reserva)):
+        for nombre, f in (('parar al final', para_al_final), ('avisos de grabaciones', avisa_grabaciones), ('destino', ajusta_destino), ('canal de reserva', revisa_reserva)):
             try:
                 f()
             except Exception as e:
@@ -1657,17 +1655,42 @@ def _acabado(m, d):
     return ty.get('state') == 'post' and not re.search(r'POSTPONED|CANCEL|ABANDON|SUSPEND', ty.get('name', ''))
 
 
+def _ajustes_sub(t, sub):
+    s = plex(f'/media/subscriptions/{sub}?includeSettings=1', t)['MediaContainer']['MediaSubscription'][0]
+    return {x['id']: str(x.get('value', '')) for x in s.get('Setting', [])}
+
+
+def _pon_margen_final(t, sub, minutos):
+    """cambia los minutos extra del final, también con la grabación en marcha; reenvía los demás ajustes tal como están"""
+    aj = dict(_ajustes_sub(t, sub), endOffsetMinutes=str(minutos))
+    plex(f'/media/subscriptions/{sub}?' + urllib.parse.urlencode({f'prefs[{k}]': v for k, v in aj.items()}), t, 'PUT')
+    return espera(lambda: _ajustes_sub(t, sub) == aj, 10)
+
+
+def _marca_final(o, si):
+    av = _lee_json(GRAB_AV, {})
+    a = av.get(f"{o['sub']}-{o['ini']}")
+    if a:
+        a.pop('final', None)
+        if si:
+            a['final'] = 1
+        _guarda_json(GRAB_AV, av)
+
+
 def para_al_final():
-    """cada minuto: si el partido que se graba ha acabado hace 5 min, para la grabación (Plex guarda lo grabado)"""
+    """cada minuto: cuando acaba el partido que se graba, adelanta la hora de fin de la grabación a dentro de 5 min.
+    La cierra el propio Plex, como cualquier otra: así la da por completa y la pasa a la biblioteca. Cancelarla
+    (DELETE /media/grabbers/operations) no sirve: la marca como errónea y sigue grabando hasta su hora."""
     t = plex_token()
     if not t:
         return
-    ops = [o for o in _operaciones(t) if o['st'] == 'inprogress' and re.fullmatch(r'[\w-]+', o['op'])]
-    fin = _lee_json(FINAL, {})
+    ops = [o for o in _operaciones(t) if o['st'] == 'inprogress']
+    fin = {k: v for k, v in _lee_json(FINAL, {}).items() if isinstance(v, dict)}
     antes = json.dumps(fin)
-    fin = {k: v for k, v in fin.items() if k in {o['op'] for o in ops}}
+    for k in [k for k in fin if k not in {o['op'] for o in ops}]:
+        log(f"final: grabación terminada · {fin.pop(k)['n']}")
     for o in ops:
-        ahora = time.time()
+        ahora, f, nombre = time.time(), fin.get(o['op']), _nombre_prog(o['t'])
         d = _mifut()
         p = _partido(o, d)
         if not p or ahora < p[0] + 95 * 60:
@@ -1675,25 +1698,31 @@ def para_al_final():
         ac = _acabado(p[1], d)
         if ac is None:
             continue
-        if not ac:   # p. ej. se dio por acabado y hay prórroga
-            fin.pop(o['op'], None)
+        if not ac:
+            if f:   # se dio por acabado y hay prórroga: vuelve a su margen de siempre
+                if _pon_margen_final(t, o['sub'], f['orig']):
+                    fin.pop(o['op'])
+                    _marca_final(o, False)
+                    log(f"final: {nombre} sigue; la grabación vuelve a su hora de fin")
+                else:
+                    log(f"final: {nombre} sigue, pero Plex no ha aceptado volver a su hora; lo reintento")
             continue
-        if o['op'] not in fin:
-            fin[o['op']] = ahora
-            log(f"final: {_nombre_prog(o['t'])} ha acabado; paro la grabación en {FINAL_EXTRA // 60} min")
-        if ahora - fin[o['op']] < FINAL_EXTRA - 5:
+        if f:
+            if ahora > f['hasta'] + 180 and not f.get('tarde'):
+                f['tarde'] = 1
+                log(f'final: Plex no ha parado a tiempo · {nombre}')
             continue
-        plex(f"/media/grabbers/operations/{o['op']}", t, 'DELETE')
-        if espera(lambda: not any(x['op'] == o['op'] and x['st'] == 'inprogress' for x in _operaciones(t)), 20):
-            fin.pop(o['op'], None)
-            log(f"final: grabación parada · {_nombre_prog(o['t'])}")
-            av = _lee_json(GRAB_AV, {})
-            a = av.get(f"{o['sub']}-{o['ini']}")
-            if a:
-                a['final'] = 1
-                _guarda_json(GRAB_AV, av)
+        orig = int(_ajustes_sub(t, o['sub']).get('endOffsetMinutes') or 0)
+        # Plex cierra casi medio minuto antes de la hora: se redondea hacia arriba para que no falte
+        m = math.ceil((ahora + FINAL_EXTRA + 30 - o['fin']) / 60)
+        if m >= orig:
+            continue   # ya iba a acabar antes
+        if _pon_margen_final(t, o['sub'], m):
+            fin[o['op']] = {'orig': orig, 'hasta': o['fin'] + m * 60, 'n': nombre}
+            _marca_final(o, True)
+            log(f"final: {nombre} ha acabado; la grabación termina a las {_hora(o['fin'] + m * 60)}")
         else:
-            log(f"final: Plex no ha parado la grabación · {_nombre_prog(o['t'])}; lo reintento")
+            log(f'final: Plex no ha aceptado la nueva hora de fin · {nombre}; lo reintento')
     if json.dumps(fin) != antes:
         _guarda_json(FINAL, fin)
 
