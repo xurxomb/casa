@@ -1,3 +1,6 @@
+/* paso suave entre apps al saltar con la barra de MiHUB */
+@view-transition { navigation: auto; }
+
 /* MiHOME · panel de cuadrados grandes de cristal oscuro sobre un fondo difuminado.
    Todo a la vista en una sola pantalla: un cuadrado por cosa, números grandes y botones redondos. */
 :root {
