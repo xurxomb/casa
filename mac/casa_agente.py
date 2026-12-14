@@ -507,9 +507,11 @@ def limpieza(args):
 # se recorta a las últimas 24 h.
 VIGILADOS = [
     # fuera desde el 12/12: Movistar LaLiga HDR (2126793) y DAZN LaLiga HD (839982) solo daban vídeo negro;
-    # sus canales (902, 904, 910 y 913) están desactivados en Threadfin para que nada se grabe de ellos
+    # están desactivados en Threadfin (904, 910 y 914) para que nada se grabe de ellos.
+    # fuera desde el 14/12: DAZN LaLiga VIP UHD (839974), que no es un canal sino un rótulo del proveedor con un vídeo
+    # decorativo en bucle. Desde ese día los canales 1 y 4, los que se graban por defecto, son los HEVC.
     ('Movistar LaLiga', 'HD', '2126805'), ('Movistar LaLiga', 'UHD', '2126796'), ('Movistar LaLiga', 'HEVC', '2126798'),
-    ('DAZN LaLiga', 'UHD', '839972'), ('DAZN LaLiga', 'VIP UHD', '839974'), ('DAZN LaLiga', 'HEVC', '839973'),
+    ('DAZN LaLiga', 'UHD', '839972'), ('DAZN LaLiga', 'RAW', '2133295'), ('DAZN LaLiga', 'HEVC', '839973'),
     ('Movistar Plus+', 'HD', '840100'), ('Movistar Plus+', 'UHD', '840088'),
 ]
 PASO = 900

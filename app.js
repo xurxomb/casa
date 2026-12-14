@@ -163,8 +163,8 @@
   // ---------- qué está mal ----------
   function problems(s) {
     const p = [];
-    if (!s.plex.ok) p.push(['bad', `Plex no responde (código ${s.plex.codigo})`]);
-    if (!s.threadfin.ok) p.push(['bad', `Threadfin no responde (código ${s.threadfin.codigo})`]);
+    if (!s.plex.ok) p.push(['bad', `Plex no responde (código ${s.plex.codigo})`, 'f']);
+    if (!s.threadfin.ok) p.push(['bad', `Threadfin no responde (código ${s.threadfin.codigo})`, 'f']);
     if (!s.dns.ok) p.push(['bad', 'AdGuard (DNS) no responde']);
     if (s.mac.ip && s.mac.ip !== '192.168.1.40') p.push(['bad', `El Mac tiene otra IP: ${s.mac.ip}`]);
     if (s.disco && s.disco.libre < 15e9) p.push(['bad', `Solo quedan ${GB(s.disco.libre)} GB libres`]);
@@ -172,16 +172,78 @@
     if (s.externo && !s.externo.ok) p.push(['warn', `El disco externo no está conectado${s.externo.pend ? `: ${s.externo.pend} ${s.externo.pend > 1 ? 'grabaciones esperan' : 'grabación espera'} en el Mac` : ''}`]);
     if (!s.energia.cargador) p.push(['warn', `Sin cargador: batería al ${s.energia.bateria} %`]);
     if (!s.energia.despierto) p.push(['warn', 'El Mac se dormirá al cerrar la tapa']);
-    if (s.guia.ultima && Date.now() - Date.parse(s.guia.ultima.replace(' ', 'T')) > 26 * 36e5) p.push(['warn', `La guía no se actualiza desde ${s.guia.ultima}`]);
-    if (s.iptv.cortes_hoy >= 3) p.push(['warn', `El IPTV se ha cortado ${s.iptv.cortes_hoy} veces hoy`]);
+    if (s.guia.ultima && Date.now() - Date.parse(s.guia.ultima.replace(' ', 'T')) > 26 * 36e5) p.push(['warn', `La guía no se actualiza desde ${s.guia.ultima}`, 'f']);
+    if (s.iptv.cortes_hoy >= 3) p.push(['warn', `El IPTV se ha cortado ${s.iptv.cortes_hoy} veces hoy`, 'f']);
     if (SAL?.bat?.cap && SAL.bat.cap < 80) p.push(['warn', `La batería del Mac ha bajado al ${SAL.bat.cap} % de su capacidad`]);
     if (SAL?.temp?.chip > 90) p.push(['warn', `El chip del Mac está a ${Math.round(SAL.temp.chip)} °C`]);
     if (SAL?.smart && SAL.smart !== 'Verified') p.push(['bad', `El disco del Mac da un aviso SMART: ${SAL.smart}`]);
     const lastBad = (s.grab.ultimas || []).find((r) => r.ok === false);
-    if (lastBad) p.push(['warn', `Grabación con fallos: ${lastBad.t}`]);
+    if (lastBad) p.push(['warn', `Grabación con fallos: ${lastBad.t}`, 'f']);
     return p;
   }
 
+
+  // ---------- las dos partes: MiHOME (dispositivos y red) y MiFUTBOL (grabaciones y canales) ----------
+  const VISTAS = ['casa', 'futbol'];
+  const TIT = { casa: 'MiHOME', futbol: 'MiFUTBOL' };
+  let vista = VISTAS.includes(location.hash.slice(1)) ? location.hash.slice(1) : store.get('vista', 'casa');
+  if (!VISTAS.includes(vista)) vista = 'casa';
+  const scrolls = { casa: 0, futbol: 0 };
+  const problemsOf = (s, v) => problems(s).filter((x) => (x[2] === 'f') === (v === 'futbol'));
+  const nivel = (P) => (P.some((x) => x[0] === 'bad') ? 'bad' : P.length ? 'warn' : 'ok');
+  function pintaVista() {
+    document.body.dataset.vista = vista;
+    document.title = TIT[vista];
+    $('.ttl h1').textContent = TIT[vista];
+    const g = $('#gslide');
+    g.style.setProperty('--p', VISTAS.indexOf(vista));
+    g.querySelectorAll('[data-vista]').forEach((b) => {
+      const on = b.dataset.vista === vista, lv = S ? nivel(problemsOf(S, b.dataset.vista)) : 'ok';
+      b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1;
+      b.querySelector('i').className = lv;
+      b.setAttribute('aria-label', TIT[b.dataset.vista] + (lv === 'ok' ? '' : lv === 'bad' ? ', algo falla' : ', con avisos'));
+    });
+    document.querySelectorAll('.vista').forEach((v) => { v.hidden = v.dataset.v !== vista; });
+  }
+  function ponVista(v) {
+    if (v === vista) { pintaVista(); return; }
+    scrolls[vista] = scrollY;
+    const dir = VISTAS.indexOf(v) > VISTAS.indexOf(vista) ? 1 : -1;
+    vista = v; store.set('vista', v); disarm();
+    pintaVista(); updateSub();
+    scrollTo(0, scrolls[v]);
+    const el = document.querySelector(`.vista[data-v="${v}"]`);
+    if (el && !matchMedia('(prefers-reduced-motion: reduce)').matches) el.animate([{ opacity: 0, transform: `translateX(${dir * 36}px)` }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.22,1,.36,1)' });
+  }
+  // el deslizador: se toca un lado o se arrastra el cristal
+  function montaSlider() {
+    // lo crea el código, no el HTML: así una página guardada de antes no se queda sin él al actualizar
+    $('#refresh').insertAdjacentHTML('beforebegin', '<a class="macpill fut" href="../mifut/" aria-label="Abrir MiFU, el calendario de partidos"><img src="mifut.svg" alt=""><span>MiFU</span></a>');
+    document.body.insertAdjacentHTML('beforeend', `<nav class="gslide" id="gslide" role="tablist" aria-label="Cambiar entre MiHOME y MiFUTBOL"><span class="gthumb" aria-hidden="true"></span>${
+      [['casa', 'icon.svg'], ['futbol', 'mifut.svg']].map(([v, im]) => `<button role="tab" data-vista="${v}"><img src="${im}" alt="" draggable="false"><b>${TIT[v]}</b><i></i></button>`).join('')}</nav>`);
+    const g = $('#gslide'); let x0 = null, p0 = 0, p = 0, movido = false;
+    g.addEventListener('pointerdown', (e) => { if (e.button) return; x0 = e.clientX; p0 = p = VISTAS.indexOf(vista); movido = false; });
+    g.addEventListener('pointermove', (e) => {
+      if (x0 === null) return;
+      const dx = e.clientX - x0;
+      if (!movido) { if (Math.abs(dx) < 5) return; movido = true; g.setPointerCapture(e.pointerId); g.classList.add('drag'); }
+      p = Math.max(0, Math.min(1, p0 + dx / (g.clientWidth / 2)));
+      g.style.setProperty('--p', p);
+    });
+    const fin = (e) => {
+      if (x0 === null) return;
+      x0 = null; g.classList.remove('drag');
+      if (movido) { if (e.type === 'pointerup') ponVista(VISTAS[Math.round(p)]); else pintaVista(); }
+    };
+    g.addEventListener('pointerup', fin); g.addEventListener('pointercancel', fin);
+    g.addEventListener('click', (e) => { if (movido) { movido = false; return; } const b = e.target.closest('[data-vista]'); if (b) ponVista(b.dataset.vista); });
+    g.addEventListener('keydown', (e) => {
+      const i = { ArrowLeft: 0, Home: 0, ArrowRight: 1, End: 1 }[e.key];
+      if (i === undefined) return;
+      e.preventDefault(); ponVista(VISTAS[i]); g.querySelector('[aria-selected="true"]').focus();
+    });
+    addEventListener('hashchange', () => { const v = location.hash.slice(1); if (VISTAS.includes(v)) ponVista(v); });
+  }
 
   // ---------- escudos: los partidos de MiFU (mismo dominio) ----------
   let MF = null;
@@ -261,28 +323,30 @@
         <form class="pair-form" hidden><input type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pega aquí el enlace"><button class="pill lime">Emparejar</button></form></section>`;
       return;
     }
-    if (!S) { app.innerHTML = `<div class="bento"><div class="skel w2"></div><div class="skel h2"></div><div class="skel h2"></div><div class="skel"></div><div class="skel"></div></div>`; updateSub(); return; }
+    if (!S) { pintaVista(); app.innerHTML = `<div class="bento"><div class="skel w2"></div><div class="skel h2"></div><div class="skel h2"></div><div class="skel"></div><div class="skel"></div></div>`; updateSub(); return; }
     if (!animated) { animated = true; app.classList.add('anim'); setTimeout(() => app.classList.remove('anim'), 1000); }
-    const s = S, P = problems(s), bad = P.filter((x) => x[0] === 'bad').length;
-    const lvl = bad ? 'bad' : P.length ? 'warn' : 'ok';
+    const s = S, lvlCasa = nivel(problemsOf(s, 'casa'));
     const now = (s.grab.proximas || []).filter((r) => r.st === 'inprogress');
     const next = (s.grab.proximas || []).filter((r) => r.st !== 'inprogress');
     const ult = s.grab.ultimas || [];
     $('#macName').textContent = s.mac.nombre || 'Mac';
-    $('#macDot').className = `dot ${lvl === 'ok' ? '' : lvl}`;
+    $('#macDot').className = `dot ${lvlCasa === 'ok' ? '' : lvlCasa}`;
 
-    const title = !P.length ? 'Todo en orden' : bad ? (bad > 1 ? `${bad} cosas fallan` : 'Algo falla') : (P.length > 1 ? `${P.length} avisos` : 'Un aviso');
     const tf = s.threadfin;
     const svc = (ic, name, sub, lv, val, btn) => `<div class="sv"><span class="si">${ico(ic)}</span><div><b>${name}</b><small>${sub}</small></div><span class="sval ${lv}">${esc(val)}</span>${btn || '<span></span>'}</div>`;
-    const status = tile(`w2 status ${bad ? 'bad' : ''}`, 'Estado', '', badge(lvl, lvl === 'ok' ? 'Bien' : lvl === 'warn' ? 'Revisar' : 'Falla'),
-      `<h2>${title}</h2>${P.length ? `<ul>${P.map(([k, x]) => `<li class="${k}">${esc(x)}</li>`).join('')}</ul>` : `<p>Plex, Threadfin, IPTV, internet y disco funcionan.${now.length ? ' Ahora mismo está grabando.' : ''}</p>`}
-      <div class="svc">
+    const estado = (v, bien, filas) => {
+      const P = problemsOf(s, v), bad = P.filter((x) => x[0] === 'bad').length, lvl = nivel(P);
+      const title = !P.length ? 'Todo en orden' : bad ? (bad > 1 ? `${bad} cosas fallan` : 'Algo falla') : (P.length > 1 ? `${P.length} avisos` : 'Un aviso');
+      return tile(`w2 status ${bad ? 'bad' : ''}`, 'Estado', '', badge(lvl, lvl === 'ok' ? 'Bien' : lvl === 'warn' ? 'Revisar' : 'Falla'),
+        `<h2>${title}</h2>${P.length ? `<ul>${P.map(([k, x]) => `<li class="${k}">${esc(x)}</li>`).join('')}</ul>` : `<p>${bien}</p>`}<div class="svc">${filas}</div>`);
+    };
+    const stCasa = estado('casa', 'El Mac, sus discos y AdGuard funcionan.', `
         ${svc('mac', 'Mac', `${s.mac.arranque ? `encendido ${up(s.mac.arranque)} · ` : ''}batería ${s.energia.bateria ?? '–'} %${s.energia.cargador ? '' : ' sin cargador'}`, s.energia.despierto ? 'ok' : 'warn', s.energia.despierto ? 'no duerme' : 'se dormirá', rbtn('reinicia_agente', 'restart', 'Reiniciar el agente del Mac', true))}
+        ${svc('shield', 'AdGuard', 'bloquea anuncios', s.dns.ok ? 'ok' : 'bad', s.dns.ok ? `${s.dns.ms} ms` : 'caído', '')}`);
+    const stFut = estado('futbol', `Plex, el sintonizador y la guía funcionan.${now.length ? ' Ahora mismo está grabando.' : ''}`, `
         ${svc('plex', 'Plex', 'servidor de vídeo', s.plex.ok ? 'ok' : 'bad', s.plex.ok ? `${s.plex.ms} ms` : 'caído', rbtn('reinicia_plex', 'restart', 'Reiniciar Plex', true))}
         ${svc('tuner', 'Sintonizador', tf.ocupado ? esc(tf.canal || 'Plex lo está usando') : 'Threadfin', !tf.ok ? 'bad' : tf.ocupado ? 'warn' : 'ok', !tf.ok ? 'caído' : tf.ocupado ? 'en uso' : 'libre', rbtn('reinicia_threadfin', 'restart', 'Reiniciar Threadfin', true))}
-        ${svc('shield', 'AdGuard', 'bloquea anuncios', s.dns.ok ? 'ok' : 'bad', s.dns.ok ? `${s.dns.ms} ms` : 'caído', '')}
-        ${svc('guide', 'Guía', `${Number(s.guia.programas || 0).toLocaleString('es-ES')} programas`, s.guia.ultima && Date.now() - Date.parse(s.guia.ultima.replace(' ', 'T')) < 26 * 36e5 ? 'ok' : 'warn', s.guia.ultima ? `${day(Date.parse(s.guia.ultima.replace(' ', 'T')) / 1000)} ${s.guia.ultima.slice(11)}` : 'sin datos', rbtn('actualiza_guia', 'restart', 'Actualizar la guía ahora', true))}
-      </div>`);
+        ${svc('guide', 'Guía', `${Number(s.guia.programas || 0).toLocaleString('es-ES')} programas`, s.guia.ultima && Date.now() - Date.parse(s.guia.ultima.replace(' ', 'T')) < 26 * 36e5 ? 'ok' : 'warn', s.guia.ultima ? `${day(Date.parse(s.guia.ultima.replace(' ', 'T')) / 1000)} ${s.guia.ultima.slice(11)}` : 'sin datos', rbtn('actualiza_guia', 'restart', 'Actualizar la guía ahora', true))}`);
 
     let disk = '';
     if (s.disco) {
@@ -300,7 +364,7 @@
       ...ult.map((r) => { const p = parseRec(r.t), inf = r.rk && r.ok != null, op = inf && infOpen === String(r.rk); return `<div class="li"><div><b>${esc(p.name)}</b><small>${[p.comp, p.kind].filter(Boolean).join(' · ') || 'Plex'} · ${r.ini ? day(r.ini) : ''}${r.dur ? ` · ${dur(r.dur)}` : ''}</small>${r.fallo ? `<small class="why">${esc(r.fallo)}</small>` : r.nota ? `<small>${esc(r.nota)}</small>` : ''}${inf ? `<button class="linkb inf-b" data-inf="${esc(r.rk)}" aria-expanded="${op}">${op ? 'Ocultar informe' : 'Ver informe'}</button>` : ''}</div>
         <div class="end"><span class="st ${r.ok === true ? 'ok' : r.ok === false ? 'bad' : 'none'}">${r.ok === true ? 'BIEN' : r.ok === false ? (/^Se puede ver/.test(r.fallo || '') ? 'REGULAR' : 'FALLOS') : 'SIN REVISAR'}</span>${r.rk ? `<button class="rbtn" data-del="${esc(r.rk)}" data-confirm aria-label="Borrar de Plex y del disco" title="Borrar de Plex y del disco">${ico('trash')}<span>¿Borrar?</span></button>` : ''}</div>${op ? `<div class="inf" aria-live="polite">${infHtml(String(r.rk))}</div>` : ''}</div>`; }),
     ];
-    const recs = tile('w2 h2 recs', 'Grabaciones', `${ult.length} hechas${now.length ? ' · 1 grabando' : ''}`, rbtn('revisa_grabaciones', 'scan', 'Revisar grabaciones ahora'),
+    const recs = tile('w2 h3 recs', 'Grabaciones', `${ult.length} hechas${now.length ? ' · 1 grabando' : ''}`, rbtn('revisa_grabaciones', 'scan', 'Revisar grabaciones ahora'),
       recRows.length ? `<div class="list">${recRows.join('')}</div>
         <div class="rfoot"><span><b class="okc">${ult.filter((r) => r.ok === true).length}</b> bien</span><span><b class="badc">${ult.filter((r) => r.ok === false).length}</b> con fallos</span><span><b>${ult.filter((r) => r.ok == null).length}</b> sin revisar</span><span><b>${GB(s.disco?.grabaciones || 0)}</b> GB en disco</span></div>` : `<p class="empty">${s.grab.vinculado ? 'Todavía no hay grabaciones.' : 'Vincula el revisor de grabaciones con Plex para verlas aquí.'}</p>`);
 
@@ -332,11 +396,13 @@
 
     app.innerHTML = `
       ${actResult ? `<div class="note ${actResult.ok ? 'ok' : 'bad'}"><span>${esc(actResult.texto)}</span>${actResult.ocupado ? `<button class="pill" data-cmd="reinicia_plex:forzar" data-label="Reiniciar Plex igualmente" data-confirm>Reiniciar igualmente</button>` : ''}<button class="x" data-act="note-close" aria-label="Cerrar">✕</button></div>` : ''}
-      ${clean ? cleanHtml() : ''}
-      <h2 class="sec">Casa</h2><section class="bento">${sensTile()}${lucesTile()}${netTile()}${wifiTile()}</section>
-      <h2 class="sec">MacBook</h2><section class="bento">${status}${disk}${saludTile()}</section>
-      <h2 class="sec">Partidos</h2><section class="bento">${nexts}${recs}${nextCh}${chanTile()}</section>
-      ${cfg.v ? `<section class="tile w4 feed"><div class="th"><h3>Avisos al móvil<small>últimas 12 h · grabaciones, canales, wifi y servidor</small></h3></div><div class="list" id="feed">${feedHtml()}</div></section>` : ''}`;
+      <div class="vista" data-v="casa">${clean ? cleanHtml() : ''}
+        <h2 class="sec">Dispositivos</h2><section class="bento">${sensTile()}${lucesTile()}${stCasa}${disk}${saludTile()}</section>
+        <h2 class="sec">Red</h2><section class="bento">${netTile()}${wifiTile()}</section>${feedTile('casa', 'wifi, discos y servidor')}</div>
+      <div class="vista" data-v="futbol">
+        <h2 class="sec">Partidos</h2><section class="bento">${nexts}${recs}${nextCh}${stFut}</section>
+        <h2 class="sec">Canales</h2><section class="bento">${chanTile()}</section>${feedTile('futbol', 'grabaciones y canales')}</div>`;
+    pintaVista();
     updateSub();
   }
 
@@ -500,14 +566,18 @@
     render();
   }
 
-  function feedHtml() {
+  // cada aviso, en su parte: por su título (lo demás es del Mac, los discos o el wifi)
+  const deFutbol = (e) => /grab|canal|iptv|partido|choca|no ha empezado|sintoniz|threadfin|plex|gu[ií]a/i.test(e.title || '') && !/disco|wifi/i.test(e.title || '');
+  const feedTile = (v, que) => (cfg.v ? `<section class="tile w4 feed"><div class="th"><h3>Avisos al móvil<small>últimas 12 h · ${que}</small></h3></div><div class="list" data-feed="${v}">${feedHtml(v)}</div></section>` : '');
+  function feedHtml(v) {
     if (feed === null) return '<p class="empty">Cargando…</p>';
-    if (!feed.length) return '<p class="empty">Sin avisos: nada que contar.</p>';
-    return feed.slice(0, 12).map((e) => `<div class="li"><time>${hm(e.time)}</time><div><b>${esc(e.title || 'Aviso')}</b><p>${esc((e.message || ''))}</p></div></div>`).join('');
+    const L = feed.filter((e) => deFutbol(e) === (v === 'futbol'));
+    if (!L.length) return '<p class="empty">Sin avisos: nada que contar.</p>';
+    return L.slice(0, 12).map((e) => `<div class="li"><time>${hm(e.time)}</time><div><b>${esc(e.title || 'Aviso')}</b><p>${esc((e.message || ''))}</p></div></div>`).join('');
   }
   function updateSub() {
-    const s = S && problems(S);
-    $('#sub').innerHTML = busy ? 'Preguntando al Mac…' : S ? `Servidor de casa · <b>${s.length ? (s.length === 1 ? '1 aviso' : `${s.length} avisos`) : 'todo en orden'}</b> · datos ${ago(S.ts)}` : 'Servidor de casa';
+    const s = S && problemsOf(S, vista), que = vista === 'futbol' ? 'Grabaciones y canales' : 'Dispositivos y red';
+    $('#sub').innerHTML = busy ? 'Preguntando al Mac…' : S ? `${que} · <b>${s.length ? (s.length === 1 ? '1 aviso' : `${s.length} avisos`) : 'todo en orden'}</b> · datos ${ago(S.ts)}` : que;
   }
 
   // ---------- refrescar ----------
@@ -532,7 +602,7 @@
       const txt = await fetch(`${NTFY}/${cfg.v}/json?poll=1&since=12h`, { cache: 'no-store' }).then((r) => r.text());
       feed = txt.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.event === 'message').reverse();
     } catch { feed = feed || []; }
-    const f = $('#feed'); if (f) f.innerHTML = feedHtml();
+    document.querySelectorAll('[data-feed]').forEach((f) => { f.innerHTML = feedHtml(f.dataset.feed); });
   }
 
   // ---------- acciones: lo que reinicia o borra pide un segundo toque ----------
@@ -647,6 +717,7 @@
   function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 3200); }
 
   // ---------- arranque ----------
+  montaSlider();
   render();
   if (cfg) {
     refresh();

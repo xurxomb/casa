@@ -1,6 +1,6 @@
 /* MiHOME · abre aunque no haya red (con los últimos datos guardados en el propio panel) */
-const V = 'casa-v26';
-const SHELL = ['./', 'app.js', 'styles.css', 'icon.svg', 'manifest.webmanifest'];
+const V = 'casa-v27';
+const SHELL = ['./', 'app.js', 'styles.css', 'icon.svg', 'mifut.svg', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('casa-') && k !== V).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
