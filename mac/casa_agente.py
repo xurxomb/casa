@@ -1678,19 +1678,27 @@ def _marca_final(o, si):
 
 
 def para_al_final():
-    """cada minuto: cuando acaba el partido que se graba, adelanta la hora de fin de la grabación a dentro de 5 min.
-    La cierra el propio Plex, como cualquier otra: así la da por completa y la pasa a la biblioteca. Cancelarla
-    (DELETE /media/grabbers/operations) no sirve: la marca como errónea y sigue grabando hasta su hora."""
+    """cada minuto, con el partido que se graba:
+    · cuando acaba, adelanta la hora de fin de la grabación a 5 min después. La cierra el propio Plex, como cualquier
+      otra: así la da por completa y la pasa a la biblioteca. Cancelarla (DELETE /media/grabbers/operations) no sirve:
+      la marca como errónea y sigue grabando hasta su hora. El final tiene que verse dos minutos seguidos: al acabar
+      los 90 de una eliminatoria, ESPN lo dio por acabado un minuto antes de la prórroga (15/12/2026).
+    · si llega la hora de fin y el partido sigue (prórroga, penaltis, retraso), la alarga 15 min cada vez: el
+      Cartagena-Sevilla del 15/12/2026 se quedó sin los penaltis con 45 min de margen."""
     t = plex_token()
     if not t:
         return
-    ops = [o for o in _operaciones(t) if o['st'] == 'inprogress']
+    todas = _operaciones(t)
+    ops = [o for o in todas if o['st'] == 'inprogress']
     fin = {k: v for k, v in _lee_json(FINAL, {}).items() if isinstance(v, dict)}
     antes = json.dumps(fin)
     for k in [k for k in fin if k not in {o['op'] for o in ops}]:
-        log(f"final: grabación terminada · {fin.pop(k)['n']}")
+        f = fin.pop(k)
+        if f.get('hasta'):
+            log(f"final: grabación terminada · {f['n']}")
     for o in ops:
-        ahora, f, nombre = time.time(), fin.get(o['op']), _nombre_prog(o['t'])
+        ahora, nombre = time.time(), _nombre_prog(o['t'])
+        f = fin.setdefault(o['op'], {'n': nombre})
         d = _mifut()
         p = _partido(o, d)
         if not p or ahora < p[0] + 95 * 60:
@@ -1698,27 +1706,48 @@ def para_al_final():
         ac = _acabado(p[1], d)
         if ac is None:
             continue
+        aj = _ajustes_sub(t, o['sub'])
+        margen = int(aj.get('endOffsetMinutes') or 0)
         if not ac:
-            if f:   # se dio por acabado y hay prórroga: vuelve a su margen de siempre
+            f.pop('visto', None)
+            if f.get('hasta'):   # se dio por acabado y sigue: vuelve a su margen de siempre
                 if _pon_margen_final(t, o['sub'], f['orig']):
-                    fin.pop(o['op'])
+                    f.pop('hasta')
+                    margen = f['orig']
                     _marca_final(o, False)
                     log(f"final: {nombre} sigue; la grabación vuelve a su hora de fin")
                 else:
                     log(f"final: {nombre} sigue, pero Plex no ha aceptado volver a su hora; lo reintento")
+                    continue
+            acaba = o['fin'] + margen * 60
+            if acaba - ahora < 4 * 60 and acaba < p[0] + 4 * 3600:
+                nuevo = margen + 15
+                otra = next((x for x in todas if x['st'] == 'scheduled' and x['op'] != o['op'] and x['ini'] - 5 * 60 < o['fin'] + nuevo * 60), None)
+                if otra and not f.get('choca'):
+                    f['choca'] = 1
+                    log(f"final: {nombre} sigue, pero no alargo: a las {_hora(otra['ini'])} empieza {_nombre_prog(otra['t'])}")
+                    avisa_movil(f'⚠️ El partido sigue: {nombre}', f"La grabación acaba a las {_hora(acaba)} y no se puede alargar porque luego se graba "
+                                f"{_nombre_prog(otra['t'])}.", 'warning,tv', 'high')
+                elif not otra and _pon_margen_final(t, o['sub'], nuevo):
+                    f.setdefault('orig_alarga', margen)
+                    log(f"final: {nombre} sigue; alargo la grabación hasta las {_hora(o['fin'] + nuevo * 60)}")
             continue
-        if f:
+        if f.get('hasta'):
             if ahora > f['hasta'] + 180 and not f.get('tarde'):
                 f['tarde'] = 1
                 log(f'final: Plex no ha parado a tiempo · {nombre}')
             continue
-        orig = int(_ajustes_sub(t, o['sub']).get('endOffsetMinutes') or 0)
-        # Plex cierra casi medio minuto antes de la hora: se redondea hacia arriba para que no falte
-        m = math.ceil((ahora + FINAL_EXTRA + 30 - o['fin']) / 60)
-        if m >= orig:
+        if not f.get('visto'):
+            f['visto'] = ahora   # se confirma en la siguiente vuelta
+            continue
+        if ahora - f['visto'] < 90:
+            continue
+        # 5 min desde que se vio el final; Plex cierra casi medio minuto antes de la hora: se redondea hacia arriba
+        m = math.ceil((f['visto'] + FINAL_EXTRA + 30 - o['fin']) / 60)
+        if m >= margen:
             continue   # ya iba a acabar antes
         if _pon_margen_final(t, o['sub'], m):
-            fin[o['op']] = {'orig': orig, 'hasta': o['fin'] + m * 60, 'n': nombre}
+            f.update(orig=margen, hasta=o['fin'] + m * 60)
             _marca_final(o, True)
             log(f"final: {nombre} ha acabado; la grabación termina a las {_hora(o['fin'] + m * 60)}")
         else:
