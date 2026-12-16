@@ -509,7 +509,9 @@ VIGILADOS = [
     # fuera desde el 12/12: Movistar LaLiga HDR (2126793) y DAZN LaLiga HD (839982) solo daban vídeo negro;
     # están desactivados en Threadfin (904, 910 y 914) para que nada se grabe de ellos.
     # fuera desde el 14/12: DAZN LaLiga VIP UHD (839974), que no es un canal sino un rótulo del proveedor con un vídeo
-    # decorativo en bucle. Desde ese día los canales 1 y 4, los que se graban por defecto, son los HEVC.
+    # decorativo en bucle. Del 14/12 al 16/12 los canales 1 y 4 fueron los HEVC; desde el 16/12 los canales 1, 2, 4 y 5
+    # son las variantes originales (Movistar LaLiga ULTRA RAW, LaLiga 2 RAW, DAZN LaLiga UHD y DAZN LaLiga 2 UHD): las
+    # que el proveedor recodifica (HEVC, HD 720p, SD, con sonido AAC 44,1 kHz) llevan el sonido desfasado a ratos.
     ('Movistar LaLiga', 'HD', '2126805'), ('Movistar LaLiga', 'UHD', '2126796'), ('Movistar LaLiga', 'HEVC', '2126798'),
     ('DAZN LaLiga', 'UHD', '839972'), ('DAZN LaLiga', 'RAW', '2133295'), ('DAZN LaLiga', 'HEVC', '839973'),
     ('Movistar Plus+', 'HD', '840100'), ('Movistar Plus+', 'UHD', '840088'),
