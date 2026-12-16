@@ -462,10 +462,10 @@
       </div>`);
   }
 
-  // ---------- sensores Qingping ----------
+  // ---------- sensores Qingping: una cápsula por sensor, solo el dato de ahora ----------
   function sensTile() {
     const d = SEN, ss = d?.s || [];
-    const sub = `${ss.length ? `${ss.length} sensor${ss.length > 1 ? 'es' : ''} ` : ''}Qingping · desde Casa de Apple cada 30 min`;
+    const sub = `${ss.length ? `${ss.length} sensor${ss.length > 1 ? 'es' : ''} · ` : ''}cada 30 min${d?.leido ? ` · ${ago(d.leido)}` : ''}`;
     const btn = rbtn('sensores:ya', 'scan', 'Leer los sensores ahora');
     const MSG = {
       sin_atajo: 'El Mac no encuentra los atajos con los que pide a Casa la temperatura y la humedad. ¿Se han borrado o cambiado de nombre en la app Atajos?',
@@ -475,31 +475,69 @@
     // se leen cada 30 min: «viejo» es cuando fallan dos lecturas seguidas
     const viejo = (x) => x.off || Date.now() / 1000 - x.u > Math.max(5400, 2.5 * (x.ri || 900));
     // Casa puede repetir el último valor que guardó sin haber hablado con el sensor: si lleva 12 h clavado, se avisa
-    const fijo = (x) => (x.c ? x.u - x.c : 0);
-    const nota = (x) => (viejo(x) ? `<small class="snw">Casa no consigue leerlo desde ${hm(x.u)}: es el último dato que dio.</small>`
-      : fijo(x) > 12 * 3600 ? `<small class="snw">Mismo valor desde ${ago(x.c)}: puede que Casa repita un dato guardado.</small>` : '');
-    const row = (x, i) => `<div class="sn${viejo(x) ? ' off' : ''}"><div class="snh"><b>${esc(x.n || `Sensor ${i + 1}`)}</b><button class="ib" data-sens="${esc(x.m)}" data-sn="${esc(x.n || '')}" aria-label="Poner nombre" title="Poner nombre">${ico('pen')}</button></div>
-      <div class="snv"><span class="tv">${grados(x.t)}</span><span class="hum">${ico('drop')}${x.h != null ? Math.round(x.h) : '–'}<span class="u">%</span></span></div>
-      <div class="sns-c">${spark((x.st || []).map((v) => (v == null ? null : v / 10)), 'cool', 4)}</div>
-      <small>mín. ${coma(x.lo)} · máx. ${coma(x.hi)} °C${x.b != null ? ` · batería ${x.b} %` : ''} · ${x.off ? 'sin conexión · ' : ''}leído ${ago(x.u)}</small>${nota(x)}</div>`;
+    const fijo = (x) => (x.c ? x.u - x.c : 0) > 12 * 3600;
+    const nom = (x, i) => x.n || `Sensor ${i + 1}`;
+    const notas = ss.map((x, i) => (viejo(x) ? `${nom(x, i)}: Casa no lo lee desde las ${hm(x.u)}, es su último dato.`
+      : fijo(x) ? `${nom(x, i)}: mismo valor desde ${ago(x.c)}, puede que Casa repita un dato guardado.` : '')).filter(Boolean);
+    const cap = (x, i) => `<div class="capw"><div class="cap sen${viejo(x) ? ' off' : ''}${viejo(x) || fijo(x) ? ' ojo' : ''}" title="leído ${ago(x.u)}${x.b != null ? ` · batería ${x.b} %` : ''}">
+        <span class="cv">${x.t != null ? `${coma(x.t.toFixed(1))}<span class="u">°</span>` : '–'}</span>
+        <span class="ch">${ico('drop')}${x.h != null ? Math.round(x.h) : '–'}<span class="u">%</span></span></div>
+      <button class="capn" data-sens="${esc(x.m)}" data-sn="${esc(x.n || '')}" title="Poner nombre">${esc(nom(x, i))}</button></div>`;
     return tile('w2 sens', 'Temperatura y humedad', sub, btn,
       `${msg ? `${badge('warn', ss.length ? 'Sin datos nuevos' : d?.estado === 'sin_atajo' ? 'Faltan los atajos' : 'Sin sensores')}<p class="empty">${esc(msg)}</p>` : ''}
-      ${ss.length ? `<div class="sns">${ss.map(row).join('')}</div>${axis24(d.ini)}` : ''}`);
+      ${ss.length ? `<div class="caps">${ss.map(cap).join('')}</div>` : ''}
+      ${notas.length ? `<p class="capnota">${notas.map(esc).join('<br>')}</p>` : ''}`);
   }
-  // ---------- luces (bombillas WiZ): tocar la bombilla enciende o apaga; la barra cambia la intensidad ----------
-  let luzMueve = false;   // mientras se arrastra una barra no se repinta nada
-  const barra = (v) => Math.round((v - 10) / .9);   // la barra va de 10 a 100: hasta dónde se pinta
+  // ---------- luces (bombillas WiZ): cápsulas que se llenan según la intensidad ----------
+  // tocar enciende o apaga; arrastrar arriba o abajo cambia la intensidad (10–100 %)
+  let luzMueve = false;   // mientras se arrastra una cápsula no se repinta nada
+  const lleno = (x) => (x.o ? Math.max(8, x.i ?? 100) : 0);
+  // el número va abajo y la bombilla arriba: cambian de color según les llegue el relleno
+  const tono = (v) => (v && v < 25 ? ' bajo' : v >= 80 ? ' alto' : '');
   function lucesTile() {
     const z = SEN?.luces, ls = z?.l || [], on = ls.filter((x) => x.o).length;
     const btn = rbtn('sensores', 'scan', 'Actualizar las luces');
-    const row = (x, i) => {
-      const n = x.n || `Luz ${i + 1}`, hay = x.o != null, p = x.i ?? 100;
-      return `<div class="lz ${x.o ? 'on' : hay ? '' : 'off'}${running.has(`luz${x.m}`) ? ' busy' : ''}"><button class="si" role="switch" aria-checked="${!!x.o}" data-luz="${esc(x.m)}" aria-label="${esc(n)}" title="${x.o ? 'Apagar' : 'Encender'}"${hay ? '' : ' disabled'}>${ico('bulb')}</button><div><div class="lzh"><b>${esc(n)}</b><button class="ib" data-dev="${esc(x.m)}" data-dn="${esc(x.n)}" aria-label="Poner nombre a ${esc(n)}" title="Poner nombre">${ico('pen')}</button></div><input type="range" class="lzr" min="10" max="100" step="5" value="${p}" style="--p:${x.o ? barra(p) : 0}%" data-luzi="${esc(x.m)}" aria-label="Intensidad de ${esc(n)}"${hay ? '' : ' disabled'}></div>
-        <span class="lzv">${x.o ? (x.i != null ? `${x.i}<span class="u">%</span>` : 'Encendida') : `<em>${hay ? 'Apagada' : 'Sin corriente'}</em>`}</span></div>`;
+    const cap = (x, i) => {
+      const n = x.n || `Luz ${i + 1}`, hay = x.o != null;
+      return `<div class="capw"><button class="cap luz${x.o ? ' on' : ''}${tono(x.o ? x.i ?? 100 : 0)}${hay ? '' : ' off'}${running.has(`luz${x.m}`) ? ' busy' : ''}" style="--f:${lleno(x)}%" data-luz="${esc(x.m)}" role="slider" aria-label="${esc(n)}" aria-valuemin="10" aria-valuemax="100" aria-valuenow="${x.i ?? 100}" aria-valuetext="${x.o ? `${x.i ?? 100} %` : hay ? 'apagada' : 'sin corriente'}"${hay ? '' : ' disabled'}>
+          <i class="cf"></i>${ico('bulb')}<span class="cv">${x.o ? (x.i != null ? `${x.i}<span class="u">%</span>` : 'on') : `<em>${hay ? 'off' : 'sin luz'}</em>`}</span></button>
+        <button class="capn" data-dev="${esc(x.m)}" data-dn="${esc(x.n)}" title="Poner nombre">${esc(n)}</button></div>`;
     };
     return tile('w2 luces', 'Luces', ls.length ? `${on ? `${on} de ${ls.length} encendida${on === 1 ? '' : 's'}` : 'todas apagadas'} · ${ago(z.u)}` : 'bombillas WiZ', btn,
-      ls.length ? `<div class="lzs">${ls.map(row).join('')}</div>` : '<p class="empty">Todavía no hay datos de las luces.</p>');
+      ls.length ? `<div class="caps">${ls.map(cap).join('')}</div>` : '<p class="empty">Todavía no hay datos de las luces.</p>');
   }
+  // arrastre: la intensidad sigue al dedo desde donde estaba (como en el Centro de control)
+  let arr = null, sinClic = false;
+  const pinta = (c, v) => { c.style.setProperty('--f', `${v}%`); c.classList.add('on'); c.classList.toggle('bajo', v < 25); c.classList.toggle('alto', v >= 80); c.querySelector('.cv').innerHTML = `${v}<span class="u">%</span>`; c.setAttribute('aria-valuenow', v); };
+  document.addEventListener('pointerdown', (e) => {
+    const c = e.target.closest?.('.cap.luz'); if (!c || c.disabled || e.button > 0) return;
+    const x = SEN?.luces?.l?.find((y) => y.m === c.dataset.luz); if (!x) return;
+    arr = { c, m: x.m, y: e.clientY, h: c.getBoundingClientRect().height, v0: x.o ? x.i ?? 100 : 0, v: null, id: e.pointerId };
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!arr || e.pointerId !== arr.id) return;
+    const dy = arr.y - e.clientY;
+    if (arr.v == null && Math.abs(dy) < 6) return;
+    if (arr.v == null) { luzMueve = true; try { arr.c.setPointerCapture(e.pointerId); } catch { /* */ } }
+    arr.v = Math.min(100, Math.max(10, Math.round(arr.v0 + dy / arr.h * 100)));
+    pinta(arr.c, arr.v);
+  });
+  const suelta = () => {
+    if (!arr) return;
+    const a = arr; arr = null;
+    if (a.v == null) return;
+    luzMueve = false; sinClic = true; setTimeout(() => { sinClic = false; }, 350);
+    luzAct(a.m, { i: a.v });
+  };
+  document.addEventListener('pointerup', suelta);
+  document.addEventListener('pointercancel', suelta);
+  document.addEventListener('keydown', (e) => {
+    const c = e.target.closest?.('.cap.luz'); if (!c || !['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft'].includes(e.key)) return;
+    e.preventDefault();
+    const x = SEN?.luces?.l?.find((y) => y.m === c.dataset.luz); if (!x) return;
+    const sube = e.key === 'ArrowUp' || e.key === 'ArrowRight';
+    luzAct(x.m, { i: Math.min(100, Math.max(10, (x.o ? x.i ?? 100 : 0) + (sube ? 10 : -10))) });
+  });
   async function luzAct(m, args) {
     const k = `luz${m}`, x = SEN?.luces?.l?.find((y) => y.m === m);
     if (!x || running.has(k)) { render(); return; }
@@ -608,13 +646,27 @@
 
   // cada aviso, en su parte: por su título (lo demás es del Mac, los discos o el wifi)
   const deFutbol = (e) => /grab|canal|iptv|partido|choca|no ha empezado|sintoniz|threadfin|plex|gu[ií]a/i.test(e.title || '') && !/disco|wifi/i.test(e.title || '');
-  const feedTile = (v, que) => (cfg.v ? `<section class="tile w4 feed"><div class="th"><h3>Avisos al móvil<small>últimas 12 h · ${que}</small></h3></div><div class="list" data-feed="${v}">${feedHtml(v)}</div></section>` : '');
+  // plegados: el resumen dice cuántos hay y el último; dentro, una línea por aviso que se despliega al tocarla
+  const feedAbierto = new Set(), avAbierto = new Set();
+  const avKey = (e) => `${e.time}|${e.title || ''}`;
+  const deVista = (v) => (feed || []).filter((e) => deFutbol(e) === (v === 'futbol'));
+  const feedTile = (v, que) => (cfg.v ? `<details class="tile w4 feed" data-fd="${v}"${feedAbierto.has(v) ? ' open' : ''}><summary class="th"><h3>Avisos al móvil<small data-feedn="${v}" data-que="${que}">${feedSub(v, que)}</small></h3><span class="fchev">${ico('chev')}</span></summary><div class="list" data-feed="${v}">${feedHtml(v)}</div></details>` : '');
+  function feedSub(v, que) {
+    if (feed === null) return `últimas 12 h · ${que}`;
+    const L = deVista(v);
+    return L.length ? `${L.length} en 12 h · último ${hm(L[0].time)}, ${esc(L[0].title || 'Aviso')}` : `ninguno en 12 h · ${que}`;
+  }
   function feedHtml(v) {
     if (feed === null) return '<p class="empty">Cargando…</p>';
-    const L = feed.filter((e) => deFutbol(e) === (v === 'futbol'));
+    const L = deVista(v);
     if (!L.length) return '<p class="empty">Sin avisos: nada que contar.</p>';
-    return L.slice(0, 12).map((e) => `<div class="li"><time>${hm(e.time)}</time><div><b>${esc(e.title || 'Aviso')}</b><p>${esc((e.message || ''))}</p></div></div>`).join('');
+    return L.slice(0, 12).map((e) => `<details class="av" data-av="${esc(avKey(e))}"${avAbierto.has(avKey(e)) ? ' open' : ''}><summary><time>${hm(e.time)}</time><b>${esc(e.title || 'Aviso')}</b></summary>${e.message ? `<p>${esc(e.message)}</p>` : ''}</details>`).join('');
   }
+  document.addEventListener('toggle', (e) => {   // «toggle» no sube: se escucha en captura
+    const d = e.target;
+    if (d.dataset?.fd) d.open ? feedAbierto.add(d.dataset.fd) : feedAbierto.delete(d.dataset.fd);
+    else if (d.dataset?.av) d.open ? avAbierto.add(d.dataset.av) : avAbierto.delete(d.dataset.av);
+  }, true);
   function updateSub() {
     const s = S && problemsOf(S, vista), que = vista === 'futbol' ? 'Grabaciones y canales' : 'Dispositivos y red';
     $('#sub').innerHTML = busy ? 'Preguntando al Mac…' : S ? `${que} · <b>${s.length ? (s.length === 1 ? '1 aviso' : `${s.length} avisos`) : 'todo en orden'}</b> · datos ${ago(S.ts)}${ahorra() ? ' · automático en pausa' : ''}` : que;
@@ -648,6 +700,7 @@
       feed = txt.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.event === 'message').reverse();
     } catch { feed = feed || []; }
     document.querySelectorAll('[data-feed]').forEach((f) => { f.innerHTML = feedHtml(f.dataset.feed); });
+    document.querySelectorAll('[data-feedn]').forEach((f) => { f.innerHTML = feedSub(f.dataset.feedn, f.dataset.que); });
   }
 
   // ---------- acciones: lo que reinicia o borra pide un segundo toque ----------
@@ -693,7 +746,7 @@
     disarm();
     if (tg.closest('#refresh')) refresh(true);
     const hb = tg.closest('[data-hide]'); if (hb) { devAct({ m: hb.dataset.hide, oculto: hb.dataset.h === '1' }, hb.dataset.h === '1' ? 'Ocultando' : 'Mostrando'); return; }
-    const lb = tg.closest('[data-luz]'); if (lb) { luzAct(lb.dataset.luz, { o: lb.getAttribute('aria-checked') !== 'true' }); return; }
+    const lb = tg.closest('[data-luz]'); if (lb) { if (!sinClic) luzAct(lb.dataset.luz, { o: !lb.classList.contains('on') }); return; }
     const sb = tg.closest('[data-sens]'); if (sb) { const n = prompt('Nombre para este sensor (p. ej. Salón):', sb.dataset.sn || ''); if (n !== null) sensAct({ m: sb.dataset.sens, nombre: n }); return; }
     const db = tg.closest('[data-dev]'); if (db) { const n = prompt('Nombre para este dispositivo (vacío = quitar el nombre):', db.dataset.dn || ''); if (n !== null) devAct({ m: db.dataset.dev, nombre: n }, 'Guardando el nombre'); return; }
     if (tg.closest('[data-act="hidden"]')) { showHidden = !showHidden; render(); }
@@ -705,13 +758,7 @@
       store.set('cfg', null); store.set('last', null); location.reload();
     }
   });
-  document.addEventListener('input', (e) => {
-    const l = e.target.closest?.('[data-luzi]'); if (!l) return;
-    luzMueve = true; l.style.setProperty('--p', `${barra(l.value)}%`);
-    l.closest('.lz').querySelector('.lzv').innerHTML = `${l.value}<span class="u">%</span>`;
-  });
   document.addEventListener('change', (e) => {
-    const l = e.target.closest?.('[data-luzi]'); if (l) { luzMueve = false; luzAct(l.dataset.luzi, { i: +l.value }); return; }
     const c = e.target.closest?.('[data-clean]');
     if (!c || !clean?.sel) return;
     const id = c.dataset.clean;
