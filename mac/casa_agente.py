@@ -1218,11 +1218,7 @@ def casa_vigia():
             except Exception as e:
                 log(f'red: {e}')
             threading.Thread(target=_al_externo, daemon=True).start()   # una copia de 5 GB tarda: aparte
-        if n % 30 in (0, 5, 10, 15):   # todos cada 30 min; el que no contesta se reintenta a los 5, 10 y 15 min
-            try:
-                lee_sensores(solo_fallidos=n % 30 != 0)
-            except Exception as e:
-                log(f'sensores: {e}')
+        # los sensores de temperatura y humedad ya no se leen solos: solo cuando se pide desde el panel (Actualizar)
         if n % 15 == 0:
             try:
                 apunta_temperatura()

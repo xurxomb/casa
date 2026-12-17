@@ -274,6 +274,7 @@
     return dd === 0 ? 'hoy' : dd === 1 ? 'mañana' : d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' }); };
 
   // ---------- pintar ----------
+  let senLee = false;   // midiendo los sensores ahora mismo
   let S = store.get('last'), CH = store.get('canales'), NET = store.get('internet'), RED = store.get('red'), SAL = store.get('salud'), SEN = store.get('sensores'), APL = store.get('apple'), showHidden = false, busy = false, actResult = null, feed = null, animated = false;
   const running = new Set();   // órdenes enviadas que aún esperan respuesta (evita mandarlas dos veces)
   const COMP = [[/champions/i, 'Champions'], [/europa league/i, 'Europa League'], [/hypermotion/i, 'LaLiga Hypermotion'], [/laliga|la liga/i, 'LaLiga'], [/prensa/i, 'Rueda de prensa'], [/f1|fórmula/i, 'Fórmula 1']];
@@ -470,19 +471,20 @@
   // ---------- sensores Qingping: una cápsula por sensor, solo el dato de ahora ----------
   function sensTile() {
     const d = SEN, ss = d?.s || [];
-    const sub = `${ss.length ? `${ss.length} sensor${ss.length > 1 ? 'es' : ''} · ` : ''}cada 30 min${d?.leido ? ` · ${ago(d.leido)}` : ''}`;
+    // solo se miden al pulsar Actualizar: el subtítulo dice cuándo fue la última medida
+    const sub = senLee ? 'midiendo ahora…' : d?.leido ? `última medida ${day(d.leido)} a las ${hm(d.leido)} · ${ago(d.leido)}` : 'sin medir todavía';
     const btn = rbtn('sensores:ya', 'scan', 'Leer los sensores ahora');
     const MSG = {
       sin_atajo: 'El Mac no encuentra los atajos con los que pide a Casa la temperatura y la humedad. ¿Se han borrado o cambiado de nombre en la app Atajos?',
       error: 'Ningún sensor responde: ejecuta en el Mac los atajos «Get state…» y «MiHOME sensores» (puede que pidan permiso para acceder a Casa).',
     };
     const msg = !d || !d.estado ? 'Esperando la primera lectura del Mac.' : MSG[d.estado] || (!ss.length ? 'El atajo no ha devuelto ningún sensor.' : '');
-    // se leen cada 30 min: «viejo» es cuando fallan dos lecturas seguidas
-    const viejo = (x) => x.off || Date.now() / 1000 - x.u > Math.max(5400, 2.5 * (x.ri || 900));
+    // «viejo»: en la última medida ese sensor no contestó y lo que se ve es un dato anterior
+    const viejo = (x) => x.off || (d?.leido && x.u < d.leido - 600);
     // Casa puede repetir el último valor que guardó sin haber hablado con el sensor: si lleva 12 h clavado, se avisa
     const fijo = (x) => (x.c ? x.u - x.c : 0) > 12 * 3600;
     const nom = (x, i) => x.n || `Sensor ${i + 1}`;
-    const notas = ss.map((x, i) => (viejo(x) ? `${nom(x, i)}: Casa no lo lee desde las ${hm(x.u)}, es su último dato.`
+    const notas = ss.map((x, i) => (viejo(x) ? `${nom(x, i)}: no contestó en la última medida; el dato es de ${day(x.u)} a las ${hm(x.u)}.`
       : fijo(x) ? `${nom(x, i)}: mismo valor desde ${ago(x.c)}, puede que Casa repita un dato guardado.` : '')).filter(Boolean);
     const cap = (x, i) => `<div class="capw"><div class="cap sen${viejo(x) ? ' off' : ''}${viejo(x) || fijo(x) ? ' ojo' : ''}" title="leído ${ago(x.u)}${x.b != null ? ` · batería ${x.b} %` : ''}">
         <span class="cv">${x.t != null ? `${coma(x.t.toFixed(1))}<span class="u">°</span>` : '–'}</span>
@@ -680,6 +682,12 @@
   // ---------- refrescar ----------
   // los avisos al móvil salen del mismo cupo diario de ntfy: con menos de 80 mensajes ya no se actualiza solo
   let cupo = null;
+  async function leeSensores() {
+    if (senLee) return;
+    senLee = true; render();
+    try { const r = await send('sensores', { ya: true }); if (r.s) { SEN = r; store.set('sensores', r); } } catch { /* se queda la última medida */ }
+    senLee = false; render();
+  }
   const ahorra = () => cupo != null && cupo < 80;
   async function refresh(manual = false) {
     if (!cfg || busy) return;
@@ -697,6 +705,7 @@
     } catch (e) { toast(e.message); }
     busy = false; $('#refresh').classList.remove('spin'); render();
     loadFeed();
+    if (manual) leeSensores();   // la temperatura y la humedad solo se miden al pulsar Actualizar
   }
   async function loadFeed() {
     if (!cfg?.v) return;
