@@ -5,6 +5,8 @@
 (() => {
   'use strict';
   const NTFY = 'https://ntfy.sh';
+  // desde el 17-12-2026 ntfy.sh no deja publicar desde una web de otro sitio (leer sí): las órdenes salen por un Worker de Cloudflare
+  const RELAY = 'https://mihome-reenvio.xurxomoba.workers.dev';
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // calidad real (resolución y bitrate del vídeo) y rapidez: lo que tarda en empezar a llegar (mediana de 24 h)
@@ -87,7 +89,10 @@
     const id = crypto.randomUUID();
     const since = Math.floor(Date.now() / 1000) - 3;
     const body = await seal({ dir: 'ord', id, ts: Date.now(), cmd, args });
-    const r = await fetch(`${NTFY}/${cfg.t}-ord`, { method: 'POST', body });
+    let r = await fetch(`${RELAY}/${cfg.t}-ord`, { method: 'POST', body }).catch(() => null);
+    if (!r) r = await fetch(`${NTFY}/${cfg.t}-ord`, { method: 'POST', body }).catch(() => null);
+    if (!r) throw new Error('No llego a ntfy: ¿hay internet en el móvil?');
+    if (r.status === 403) throw new Error('ntfy no deja enviar órdenes desde la web y el reenviador de Cloudflare no responde');
     if (!r.ok) {
       const dia = r.status === 429 && (await r.json().catch(() => ({}))).code === 42908;
       throw new Error(dia ? 'Se han agotado los mensajes de hoy en ntfy: MiHOME volverá a responder mañana' : r.status === 429 ? 'ntfy pide calma: demasiadas peticiones, espera un minuto' : `ntfy respondió ${r.status}`);
