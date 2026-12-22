@@ -166,6 +166,8 @@
     drop: '<path d="M12 3.5s6 6.3 6 10.5a6 6 0 0 1-12 0c0-4.2 6-10.5 6-10.5z"/>',
     phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.6"/><path d="M11 18.5h2"/>',
     tv: '<rect x="2.5" y="4.5" width="19" height="12.5" rx="2"/><path d="M8 20.5h8"/>',
+    net: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
+    lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
     link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   };
   const ico = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
@@ -176,6 +178,9 @@
     if (!s.plex.ok) p.push(['bad', `Plex no responde (código ${s.plex.codigo})`, 'f']);
     if (!s.threadfin.ok) p.push(['bad', `Threadfin no responde (código ${s.threadfin.codigo})`, 'f']);
     if (!s.dns.ok) p.push(['bad', 'AdGuard (DNS) no responde']);
+    if (s.tailscale && !s.tailscale.ok) p.push(['warn', 'Tailscale está desconectado: no podrás entrar al Mac desde fuera']);
+    if (s.uhf && !s.uhf.ok) p.push(['warn', s.uhf.corre ? 'UHF Server no responde' : 'UHF Server está cerrado', 'f']);
+    if (s.uhf?.ok && s.uhf.descargas) p.push(['warn', 'UHF Server se abre desde Descargas: si se reinicia el Mac no arrancará solo', 'f']);
     if (s.mac.ip && s.mac.ip !== '192.168.1.40') p.push(['bad', `El Mac tiene otra IP: ${s.mac.ip}`]);
     if (s.disco && s.disco.libre < 15e9) p.push(['bad', `Solo quedan ${GB(s.disco.libre)} GB libres`]);
     else if (s.disco && s.disco.libre < 40e9) p.push(['warn', `Quedan ${GB(s.disco.libre)} GB libres`]);
@@ -346,17 +351,27 @@
 
     const tf = s.threadfin;
     const svc = (ic, name, sub, lv, val, btn) => `<div class="sv"><span class="si">${ico(ic)}</span><div><b>${name}</b><small>${sub}</small></div><span class="sval ${lv}">${esc(val)}</span>${btn || '<span></span>'}</div>`;
+    const eqName = (e) => (e.os === 'tvOS' ? 'Apple TV' : /iphone/i.test(e.n) ? 'iPhone' : /ipad/i.test(e.n) ? 'iPad' : e.os === 'macOS' ? `Mac «${e.n.split('-')[0]}»` : e.n);
+    const tsRow = (t) => {
+      if (!t) return '';
+      const eq = t.equipos || [], on = eq.filter((e) => e.on).map(eqName);
+      const sub = t.ok ? (eq.length ? `en línea: ${on.length ? esc(on.join(', ')) : 'ningún otro equipo'} · ${eq.length - on.length} fuera` : 'acceso desde fuera') : 'acceso desde fuera';
+      return svc('net', 'Tailscale', sub, t.ok ? 'ok' : 'warn', t.ok ? 'conectado' : t.estado === 'Running' ? 'sin túnel' : 'apagado', '');
+    };
+    const nvRow = (n) => (n ? svc('lock', 'NordVPN', n.abierta ? 'VPN · app abierta' : 'VPN · app cerrada', n.conectada ? 'ok' : 'off', n.conectada ? 'conectada' : 'apagada', '') : '');
     const estado = (v, bien, filas) => {
       const P = problemsOf(s, v), bad = P.filter((x) => x[0] === 'bad').length, lvl = nivel(P);
       const title = !P.length ? 'Todo en orden' : bad ? (bad > 1 ? `${bad} cosas fallan` : 'Algo falla') : (P.length > 1 ? `${P.length} avisos` : 'Un aviso');
       return tile(`w2 status ${bad ? 'bad' : ''}`, 'Estado', '', badge(lvl, lvl === 'ok' ? 'Bien' : lvl === 'warn' ? 'Revisar' : 'Falla'),
         `<h2>${title}</h2>${P.length ? `<ul>${P.map(([k, x]) => `<li class="${k}">${esc(x)}</li>`).join('')}</ul>` : `<p>${bien}</p>`}<div class="svc">${filas}</div>`);
     };
-    const stCasa = estado('casa', 'El Mac, sus discos y AdGuard funcionan.', `
+    const stCasa = estado('casa', 'El Mac, sus discos, AdGuard y Tailscale funcionan.', `
         ${svc('mac', 'Mac', `${s.mac.arranque ? `encendido ${up(s.mac.arranque)} · ` : ''}batería ${s.energia.bateria ?? '–'} %${s.energia.cargador ? '' : ' sin cargador'}`, s.energia.despierto ? 'ok' : 'warn', s.energia.despierto ? 'no duerme' : 'se dormirá', rbtn('reinicia_agente', 'restart', 'Reiniciar el agente del Mac', true))}
-        ${svc('shield', 'AdGuard', 'bloquea anuncios', s.dns.ok ? 'ok' : 'bad', s.dns.ok ? `${s.dns.ms} ms` : 'caído', '')}`);
-    const stFut = estado('futbol', `Plex, el sintonizador y la guía funcionan.${now.length ? ' Ahora mismo está grabando.' : ''}`, `
+        ${svc('shield', 'AdGuard', 'bloquea anuncios', s.dns.ok ? 'ok' : 'bad', s.dns.ok ? `${s.dns.ms} ms` : 'caído', '')}
+        ${tsRow(s.tailscale)}${nvRow(s.nordvpn)}${(s.otras_vpn || []).map((n) => svc('lock', esc(n), 'VPN del sistema', 'ok', 'conectada', '')).join('')}`);
+    const stFut = estado('futbol', `Plex, UHF Server, el sintonizador y la guía funcionan.${now.length ? ' Ahora mismo está grabando.' : ''}`, `
         ${svc('plex', 'Plex', 'servidor de vídeo', s.plex.ok ? 'ok' : 'bad', s.plex.ok ? `${s.plex.ms} ms` : 'caído', rbtn('reinicia_plex', 'restart', 'Reiniciar Plex', true))}
+        ${s.uhf ? svc('rec', 'UHF Server', `grabador${s.uhf.version ? ` · v${esc(s.uhf.version)}` : ''}${s.uhf.ok && s.uhf.desde ? ` · encendido ${up(s.uhf.desde)}` : ''}`, s.uhf.ok ? (s.uhf.descargas ? 'warn' : 'ok') : 'bad', s.uhf.ok ? `${s.uhf.ms} ms` : s.uhf.corre ? 'no responde' : 'cerrado', '') : ''}
         ${svc('tuner', 'Sintonizador', tf.ocupado ? esc(tf.canal || 'Plex lo está usando') : 'Threadfin', !tf.ok ? 'bad' : tf.ocupado ? 'warn' : 'ok', !tf.ok ? 'caído' : tf.ocupado ? 'en uso' : 'libre', rbtn('reinicia_threadfin', 'restart', 'Reiniciar Threadfin', true))}
         ${svc('guide', 'Guía', `${Number(s.guia.programas || 0).toLocaleString('es-ES')} programas`, s.guia.ultima && Date.now() - Date.parse(s.guia.ultima.replace(' ', 'T')) < 26 * 36e5 ? 'ok' : 'warn', s.guia.ultima ? `${day(Date.parse(s.guia.ultima.replace(' ', 'T')) / 1000)} ${s.guia.ultima.slice(11)}` : 'sin datos', rbtn('actualiza_guia', 'restart', 'Actualizar la guía ahora', true))}`);
 

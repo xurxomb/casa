@@ -143,6 +143,57 @@ def tail(path, n):
         return []
 
 
+# ---------------- otras apps: Tailscale, UHF Server, NordVPN y otras VPN ----------------
+TS_CLI = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
+
+
+def _fecha(iso):
+    try:
+        t = int(datetime.fromisoformat(iso.replace('Z', '+00:00')[:19] + '+00:00').timestamp())
+        return t if t > 0 else None
+    except Exception:
+        return None
+
+
+def apps_red():
+    out = {}
+    nc = sh(['scutil', '--nc', 'list'], 5).splitlines()
+    # Tailscale: el túnel (VPN del sistema) y el servicio, con los equipos de la red
+    if os.path.exists(TS_CLI):
+        ts = {'vpn': next((l.split('(')[1].split(')')[0] for l in nc if 'io.tailscale' in l and '(' in l), '')}
+        try:
+            d = json.loads(sh([TS_CLI, 'status', '--json'], 8))
+            ts['estado'] = d.get('BackendState')
+            ts['equipos'] = [{'n': (p.get('DNSName') or p.get('HostName') or '').split('.')[0], 'os': p.get('OS'),
+                              'on': bool(p.get('Online')), 'visto': _fecha(p.get('LastSeen') or '')}
+                             for p in (d.get('Peer') or {}).values()]
+        except Exception:
+            pass
+        ts['ok'] = ts.get('estado') == 'Running' and ts['vpn'] == 'Connected'
+        out['tailscale'] = ts
+    # UHF Server: su API en el puerto 8000 y desde dónde se abre
+    pr = sh(['pgrep', '-fl', 'uhf-server-bin/uhf-server'], 5)
+    if pr.strip() or os.path.exists('/Applications/UHF Server.app') or os.path.exists(os.path.join(HOME, 'Downloads/UHF Server.app')):
+        u = {'corre': bool(pr.strip()), 'descargas': 'AppTranslocation' in pr or '/Downloads/' in pr}
+        t0 = time.time()
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:8000/server/stats', timeout=4) as r:
+                d = json.load(r)
+            u.update(ok=True, version=d.get('version'), desde=int(time.time() - float(d.get('uptime_seconds') or 0)))
+        except Exception:
+            u['ok'] = False
+        u['ms'] = round((time.time() - t0) * 1000)
+        out['uhf'] = u
+    # NordVPN: si está abierta y si tiene el túnel puesto
+    if os.path.exists('/Applications/NordVPN.app'):
+        out['nordvpn'] = {'abierta': bool(sh(['pgrep', '-x', 'NordVPN'], 5).strip()),
+                          'conectada': any('nordvpn' in l.lower() and '(Connected)' in l for l in nc)}
+    # cualquier otra VPN del sistema que esté puesta
+    out['otras_vpn'] = [l.split('"')[1] for l in nc if '(Connected)' in l and l.count('"') >= 2
+                        and 'io.tailscale' not in l and 'nordvpn' not in l.lower()]
+    return out
+
+
 # ---------------- estado ----------------
 def estado():
     s = {'v': VERSION, 'ts': int(time.time())}
@@ -178,6 +229,10 @@ def estado():
     s['threadfin'] = {'ok': c == 200, 'codigo': c, 'ocupado': ocupado, 'canal': canal}
     t0 = time.time(); r = sh(['dig', '@127.0.0.1', 'apple.com', '+short', '+time=2', '+tries=1'], timeout=5).strip()
     s['dns'] = {'ok': bool(r), 'ms': round((time.time() - t0) * 1000)}
+    try:
+        s.update(apps_red())
+    except Exception as e:
+        log(f'apps_red: {e}')
     # IPTV: cortes del proveedor hoy (EC 1204 = ffmpeg se cortó; desde el 12/12 los apunta ffmpeg_reintenta.sh)
     hoy = datetime.now().strftime('%Y/%m/%d')
     cortes = [l for l in tail(os.path.join(HOME, 'DVR/threadfin.log'), 4000) if hoy in l and 'EC: 1204' in l]

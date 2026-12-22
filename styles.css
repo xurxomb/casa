@@ -344,7 +344,7 @@ body:not(.unpaired) .toast { bottom: calc(92px + var(--safe-b)); }
 .sv b, .bk b { display: block; font-weight: 600; font-size: 15px; }
 .sv small, .bk small { display: block; color: var(--t3); font-size: 12.5px; line-height: 1.35; }
 .sval { font: 600 13px var(--mono); text-align: right; white-space: nowrap; }
-.sval.ok { color: var(--ok); } .sval.warn { color: var(--warn); } .sval.bad { color: var(--bad); }
+.sval.ok { color: var(--ok); } .sval.warn { color: var(--warn); } .sval.bad { color: var(--bad); } .sval.off { color: var(--t3); }
 .sv .rbtn, .bk .rbtn { width: 40px; height: 40px; }
 .sv .rbtn svg, .bk .rbtn svg { width: 17px; height: 17px; }
 /* disco: fila de la copia de seguridad */
