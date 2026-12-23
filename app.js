@@ -233,7 +233,7 @@
   // el deslizador: se toca un lado o se arrastra el cristal
   function montaSlider() {
     // lo crea el código, no el HTML: así una página guardada de antes no se queda sin él al actualizar
-    $('#refresh').insertAdjacentHTML('beforebegin', '<a class="macpill fut" href="../mifut/" aria-label="Abrir MiFU, el calendario de partidos"><img src="mifut.svg" alt=""><span>MiFU</span></a>');
+    $('#fondoBtn').insertAdjacentHTML('beforebegin', '<a class="macpill fut" href="../mifut/" aria-label="Abrir MiFU, el calendario de partidos"><img src="mifut.svg" alt=""><span>MiFU</span></a>');
     document.body.insertAdjacentHTML('beforeend', `<nav class="gslide" id="gslide" role="tablist" aria-label="Cambiar entre MiHOME y MiFUTBOL"><span class="gthumb" aria-hidden="true"></span>${
       [['casa', 'icon.svg'], ['futbol', 'mifut.svg']].map(([v, im]) => `<button role="tab" data-vista="${v}"><img src="${im}" alt="" draggable="false"><b>${TIT[v]}</b><i></i></button>`).join('')}</nav>`);
     const g = $('#gslide'); let x0 = null, p0 = 0, p = 0, movido = false;

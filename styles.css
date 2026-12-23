@@ -444,3 +444,9 @@ body:not(.unpaired) .toast { bottom: calc(92px + var(--safe-b)); }
 .health .meter { display: block; max-width: 420px; height: 6px; margin: 7px 0 2px; border-radius: 99px; background: rgba(255, 225, 200, .14); overflow: hidden; }
 .health .meter i { display: block; height: 100%; border-radius: inherit; background: var(--lime); }
 .health .meter.lleno i { background: var(--warn); }
+
+/* ---------- fondo de cine (fondo.js): los cristales cogen el tono de la escena ---------- */
+html[data-cine] { background: var(--cine-3); --tile: color-mix(in srgb, color-mix(in srgb, var(--cine-3) 88%, var(--cine-1)) 64%, transparent); }
+html[data-cine] .room { visibility: hidden; }
+body:not(.unpaired) .cine-carta { --cine-abajo: 90px; }
+@media (max-width: 640px) { .tools { gap: 7px; } .macpill { padding-right: 14px; gap: 8px; } }
