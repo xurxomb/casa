@@ -449,4 +449,24 @@ body:not(.unpaired) .toast { bottom: calc(92px + var(--safe-b)); }
 html[data-cine] { background: var(--cine-3); --tile: color-mix(in srgb, color-mix(in srgb, var(--cine-3) 88%, var(--cine-1)) 64%, transparent); }
 html[data-cine] .room { visibility: hidden; }
 body:not(.unpaired) .cine-carta { --cine-abajo: 90px; }
-@media (max-width: 640px) { .tools { gap: 7px; } .macpill { padding-right: 14px; gap: 8px; } }
+@media (max-width: 640px) { .tools { gap: 7px; } }
+
+/* ---------- iPhone grande (18 Pro Max: 440 × 956) y márgenes de la isla ---------- */
+:root { --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px); --velo: var(--cine-3, #070302); }
+/* al deslizar, lo que pasa por debajo de la hora y la isla se funde en vez de chocar */
+body::before { content: ''; position: fixed; z-index: 30; inset: 0 0 auto; height: calc(var(--safe-t) * 1.25); pointer-events: none;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--velo) 92%, transparent) 45%, color-mix(in srgb, var(--velo) 55%, transparent) 78%, transparent); }
+/* tumbado: nada queda debajo de la isla, y la cabecera ocupa menos */
+@media (orientation: landscape) and (max-height: 500px) {
+  .top { padding: 14px max(20px, var(--safe-r)) 12px max(20px, var(--safe-l)); }
+  .ttl h1 { font-size: 34px; } .ttl p { margin-top: 4px; font-size: 14px; }
+  .app { padding: 0 max(20px, var(--safe-r)) 0 max(20px, var(--safe-l)); gap: 12px; }
+  .foot { padding-left: max(20px, var(--safe-l)); padding-right: max(20px, var(--safe-r)); }
+  .bento, .vista { gap: 12px; }
+  .gslide { height: 50px; width: 300px; bottom: calc(6px + var(--safe-b)); }
+}
+/* de pie: título y botones en la misma fila; el Mac y MiFU se quedan en su icono */
+@media (max-width: 640px) {
+  .top { flex-wrap: nowrap; gap: 10px; } .ttl { min-width: 0; } .ttl p { font-size: 15px; line-height: 1.3; }
+  .macpill { position: relative; width: 46px; padding: 0; justify-content: center; } .macpill .dot { position: absolute; right: 2px; bottom: 2px; width: 10px; height: 10px; box-shadow: 0 0 0 2px rgba(0, 0, 0, .55); } .macpill span { display: none; }
+}
