@@ -470,3 +470,10 @@ body::before { content: ''; position: fixed; z-index: 30; inset: 0 0 auto; heigh
   .top { flex-wrap: nowrap; gap: 10px; } .ttl { min-width: 0; } .ttl p { font-size: 15px; line-height: 1.3; }
   .macpill { position: relative; width: 46px; padding: 0; justify-content: center; } .macpill .dot { position: absolute; right: 2px; bottom: 2px; width: 10px; height: 10px; box-shadow: 0 0 0 2px rgba(0, 0, 0, .55); } .macpill span { display: none; }
 }
+
+/* ---------- botones de cristal líquido (cristal.js pone el filo, la luz y los muelles; aquí, el color de cada vidrio) ---------- */
+.pill.lime, .rbtn.lime { background-color: color-mix(in srgb, var(--lime) 90%, transparent); }
+.ib { border-radius: 99px; background-color: rgba(255, 255, 255, .06); }
+.gslide { background-color: rgba(30, 22, 17, .5); }
+.gthumb { transition: transform .5s var(--spring), scale .4s var(--spring), background-color .25s; background-color: rgba(255, 255, 255, .17); }
+.gslide.drag .gthumb { transition: scale .4s var(--spring), background-color .25s; scale: 1.05 1.1; }
