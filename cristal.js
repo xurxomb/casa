@@ -1,20 +1,30 @@
-/* cristal.js · botones de cristal líquido, sin dependencias (el mismo archivo en MiVID, MiHOME y MiFU).
+/* cristal.js · botones de cristal líquido, sin dependencias (el mismo archivo en MiVID y MiHOME; MiFU
+   lleva el anterior, igual pero sin `barras`).
    Adaptación de Liquid Glass UI (https://github.com/bilalgursen/liquid-glass): su acabado «hybrid» y los
    números de sus muelles, del tirón y de la luz al pulsar.
    MIT License · Copyright (c) 2026 Bilal Abdullah Gürşen · Copyright (c) 2026 Glass HQ (tirón y luz)
 
-   Cristal.app({ botones, barras, lentes })
+   Cristal.app({ botones, barras, lentes, brillo })
      botones  selector de los botones: filo de luz, se hinchan, se estiran como gel y se encienden donde se tocan
      barras   selector de las barras con varias opciones: cristal quieto que se enciende donde se toca
      lentes   selector de la pieza que marca la opción elegida dentro de una barra
-   Cristal.viaja(barra, elegido)  crea en la barra una lente que viaja hasta la opción elegida */
+     brillo   true: cristal pulido y transparente en vez de esmerilado
+   Cristal.viaja(barra, elegido, opciones)  crea en la barra una lente que viaja hasta la opción elegida; con `opciones` se arrastra
+   Cristal.barras({ sel, on, op })  lo mismo para todas las barras `sel` que aparezcan en la página, aunque se repinte entera:
+                                   la barra nueva sigue desde donde estaba la anterior con el mismo data-barra */
 window.Cristal = (() => {
   const quieto = matchMedia('(prefers-reduced-motion: reduce)');
   const HINCHA = 0.08, MAX = 6;                       // cuánto crece: 8 % de cada lado, 6 px como mucho
   const MUELLE = { pulsa: [16, 0.6], x: [17, 0.42], y: [12, 0.34], suelta: [12.57, 0.58], viaja: [14, 0.75] };
   const LUZ = { sube: 60, baja: 5.5, abre: 5, minimo: 0.2 };
 
-  const css = (b, r, l) => {
+  // pulido: sin leche por dentro; el reflejo es una curva de luz arriba y un rebote abajo
+  const pulido = (todo) => `
+:is(${todo}) { --cr-filo: .8; --cr-eco: .5; --cr-borde: rgb(255 255 255 / .15); --cr-seno: transparent; --cr-sombra: 0 8px 18px -11px rgb(0 0 0 / .6);
+  --cr-capa: radial-gradient(130% 74% at 50% -14%, rgb(255 255 255 / .3), rgb(255 255 255 / .07) 60%, transparent 68%), linear-gradient(0deg, rgb(255 255 255 / .11), transparent 36%); }
+html[data-theme="light"] :is(${todo}) { --cr-filo: 1; --cr-eco: 1; --cr-borde: rgb(20 24 12 / .17); --cr-seno: rgb(255 255 255 / .5); --cr-sombra: 0 8px 16px -10px rgb(20 24 12 / .32);
+  --cr-capa: radial-gradient(130% 74% at 50% -14%, rgb(255 255 255 / .95), rgb(255 255 255 / .35) 60%, transparent 68%), linear-gradient(0deg, rgb(255 255 255 / .6), transparent 36%); }`;
+  const css = (b, r, l, brillo) => {
     const todo = [b, r, l].filter(Boolean).join(', '), cuerpos = [b, r].filter(Boolean).join(', ');
     return `
 :is(${todo}) {
@@ -22,7 +32,7 @@ window.Cristal = (() => {
   border-width: 0 !important;
   background-image:
     radial-gradient(circle at var(--gx, 50%) var(--gy, 50%), rgb(var(--cr-luz) / calc(var(--ga, 0) * .42)), rgb(var(--cr-luz) / calc(var(--ga, 0) * .16)) calc(var(--gr, 60px) * .45), transparent var(--gr, 60px)),
-    linear-gradient(180deg, rgb(255 255 255 / .07), transparent 42%, transparent 62%, rgb(255 255 255 / .05)) !important;
+    var(--cr-capa, linear-gradient(180deg, rgb(255 255 255 / .07), transparent 42%, transparent 62%, rgb(255 255 255 / .05))) !important;
   box-shadow:
     inset 0 0 0 var(--cr-aro-g, 1.5px) var(--cr-aro, transparent),
     inset calc(var(--lx, .75) * -1.2px) calc(var(--ly, .75) * -1.2px) .7px -.35px rgb(255 255 255 / var(--cr-filo)),
@@ -37,7 +47,7 @@ html[data-theme="light"] :is(${todo}) {
   --cr-filo: .95; --cr-eco: .9; --cr-borde: rgb(20 24 12 / .13); --cr-seno: rgb(20 24 12 / .07); --cr-sombra: 0 6px 12px -7px rgb(20 24 12 / .3); }
 .cr-lente { position: absolute; left: 0; top: 0; z-index: 0; border-radius: 99px; pointer-events: none; }
 .cr-viaja { position: relative; } .cr-viaja > :not(.cr-lente) { position: relative; z-index: 1; }
-@media (prefers-contrast: more) { :is(${cuerpos}) { --cr-borde: rgb(255 255 255 / .55); } html[data-theme="light"] :is(${cuerpos}) { --cr-borde: rgb(20 24 12 / .6); } }`;
+@media (prefers-contrast: more) { :is(${cuerpos}) { --cr-borde: rgb(255 255 255 / .55); } html[data-theme="light"] :is(${cuerpos}) { --cr-borde: rgb(20 24 12 / .6); } }`.replace('\n.cr-lente', `${brillo ? pulido(todo) : ''}\n.cr-lente`);
   };
 
   // muelle amortiguado, resuelto de forma exacta: no depende de los fotogramas por segundo
@@ -95,8 +105,8 @@ html[data-theme="light"] :is(${todo}) {
 
   const goma = (d, tope) => (1 - 1 / (d * 0.55 / tope + 1)) * tope;   // cede como el tope de una lista en iOS
 
-  function app({ botones, barras = '', lentes = '' }) {
-    const st = document.createElement('style'); st.textContent = css(botones, barras, lentes); document.head.append(st);
+  function app({ botones, barras = '', lentes = '', brillo = false }) {
+    const st = document.createElement('style'); st.textContent = css(botones, barras, lentes, brillo); document.head.append(st);
     const busca = (t) => {
       if (!t?.closest) return null;
       const b = t.closest(botones);
@@ -155,31 +165,108 @@ html[data-theme="light"] :is(${todo}) {
     addEventListener('dragstart', (e) => { if (e.target.closest?.(botones)) e.preventDefault(); });
   }
 
-  // la opción elegida viaja como una lente: se alarga por el camino y se asienta con un rebote
-  function viaja(barra, elegido) {
+  // la opción elegida viaja como una lente: se alarga por el camino y se asienta con un rebote.
+  // La barra puede repintar sus opciones entera (innerHTML): la lente se vuelve a poner y sigue desde donde estaba.
+  // Con `opciones`, la lente también se coge y se arrastra; al soltarla se elige la opción que tenga debajo
+  function viaja(barra, elegido, opciones, previa) {
     if (!barra) return;
     const l = document.createElement('span'); l.className = 'cr-lente'; l.setAttribute('aria-hidden', 'true');
     barra.classList.add('cr-viaja'); barra.prepend(l);
-    const x = cero(), w = cero(); let raf = 0, ult = 0, meta = null, puesta = false;
+    const x = cero(), y = cero(), w = cero(), h = cero(), z = cero(), todos = [x, y, w, h];
+    let raf = 0, ult = 0, meta = null, puesta = false, tipo = '', sc = barra.scrollLeft, d = null;
+    const todo = () => ({ q: todos.map((s) => ({ ...s })), s: sc, tipo, puesta });
+    if (previa?.puesta) { todos.forEach((s, i) => Object.assign(s, previa.q[i])); barra.scrollLeft = previa.s; sc = barra.scrollLeft; tipo = previa.tipo; puesta = true; }
+    const sitio = (b) => {
+      const r = b.getBoundingClientRect(), c = barra.getBoundingClientRect();
+      return { x: r.left - c.left - barra.clientLeft + barra.scrollLeft, y: r.top - c.top - barra.clientTop + barra.scrollTop, w: r.width, h: r.height };
+    };
+    const visibles = () => [...barra.querySelectorAll(opciones)].filter((b) => b.offsetWidth);
     const pinta = () => {
-      const est = Math.min(0.16, Math.abs(x.v) * 1.1e-4);
-      l.style.transform = `translate(${x.x.toFixed(2)}px, ${meta.y}px) scale(${1 + est}, ${1 - est * 0.7})`; l.style.width = `${Math.max(0, w.x).toFixed(2)}px`; l.style.height = `${meta.h}px`;
+      const ex = Math.min(0.16, Math.abs(x.v) * 1.1e-4), ey = Math.min(0.16, Math.abs(y.v) * 1.1e-4), a = 0.05 * z.x;
+      l.style.transform = `translate(${x.x.toFixed(2)}px, ${y.x.toFixed(2)}px) scale(${(1 + ex - ey * 0.5 + a).toFixed(4)}, ${(1 + ey - ex * 0.5 + a).toFixed(4)})`;
+      l.style.width = `${Math.max(0, w.x).toFixed(2)}px`; l.style.height = `${Math.max(0, h.x).toFixed(2)}px`;
     };
     const anda = (t) => {
       const dt = Math.min(0.034, Math.max(0.001, (t - ult) / 1000)); ult = t;
-      const a = muelle(x, meta.x, MUELLE.viaja, dt), b = muelle(w, meta.w, MUELLE.viaja, dt);
-      pinta(); raf = a || b ? requestAnimationFrame(anda) : 0;
+      if (d?.on) {
+        const c = barra.getBoundingClientRect(), lado = d.vert ? 0 : d.px < c.left + 44 ? (d.px - c.left - 44) / 44 : d.px > c.right - 44 ? (d.px - c.right + 44) / 44 : 0;
+        if (lado) barra.scrollLeft += Math.max(-1, Math.min(1, lado)) * 620 * dt;   // al llegar al borde, la barra corre
+        sigue();
+      }
+      const k = d?.on ? [40, 0.99] : MUELLE.viaja; let m = !!d?.on;
+      for (const [s, q] of [[x, 'x'], [y, 'y'], [w, 'w'], [h, 'h']]) if (muelle(s, meta[q], k, dt)) m = true;
+      if (muelle(z, d?.on ? 1 : 0, MUELLE.pulsa, dt)) m = true;
+      pinta(); raf = m ? requestAnimationFrame(anda) : 0;
     };
+    const arranca = () => { if (!raf) { ult = performance.now(); raf = requestAnimationFrame(anda); } };
     const mide = (ya) => {
-      const b = barra.querySelector(elegido);
-      if (!b || !b.offsetWidth) { l.style.display = 'none'; return; }
-      l.style.display = ''; meta = { x: b.offsetLeft, y: b.offsetTop, w: b.offsetWidth, h: b.offsetHeight };
-      if (ya || !puesta || quieto.matches) { x.x = meta.x; w.x = meta.w; x.v = w.v = 0; puesta = true; pinta(); return; }
-      if (!raf) { ult = performance.now(); raf = requestAnimationFrame(anda); }
+      if (d?.on) return;
+      if (l.parentNode !== barra) barra.prepend(l);
+      const b = barra.querySelector(elegido), s = barra.scrollLeft;
+      x.x += s - sc; sc = s;                            // si la barra ha saltado, la lente sigue donde se la veía
+      if (!b || !b.offsetWidth) { l.style.display = 'none'; puesta = false; return; }
+      l.style.display = ''; meta = sitio(b);
+      const t = b.classList[0] || ''; if (t !== tipo) ya = true; tipo = t;
+      if (barra.scrollWidth > barra.clientWidth + 1 && (meta.x < s + 8 || meta.x + meta.w > s + barra.clientWidth - 8)) barra.scrollTo({ left: meta.x - (barra.clientWidth - meta.w) / 2, behavior: ya || quieto.matches ? 'instant' : 'smooth' });   // que se vea entera
+      if (ya || !puesta || quieto.matches) { todos.forEach((q, i) => { q.x = meta['xywh'[i]]; q.v = 0; }); puesta = true; pinta(); return; }
+      const lejos = barra.clientWidth; if (Math.abs(meta.x - x.x) > lejos) x.x = meta.x - Math.sign(meta.x - x.x) * lejos * 0.6;
+      arranca();
     };
-    mide(true);
-    new MutationObserver(() => mide(false)).observe(barra, { attributes: true, attributeFilter: ['class'], subtree: true });
-    new ResizeObserver(() => mide(true)).observe(barra);
+    let tam = `${barra.clientWidth}x${barra.clientHeight}`;
+    if (puesta) pinta(); mide(!puesta);
+    new MutationObserver(() => mide(false)).observe(barra, { childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-selected', 'aria-checked'], subtree: true });
+    new ResizeObserver(() => { const n = `${barra.clientWidth}x${barra.clientHeight}`; if (n !== tam && barra.isConnected) { tam = n; mide(true); } }).observe(barra);
+    if (previa === undefined) {
+      document.fonts?.addEventListener?.('loadingdone', () => mide(true));   // la letra que llega tarde cambia los anchos
+      document.fonts?.ready.then(() => mide(true));
+    }
+    barra.addEventListener('scroll', () => { sc = barra.scrollLeft; }, { passive: true });
+    if (!opciones) return todo;
+
+    function sigue() {
+      const L = d.vert ? 'y' : 'x', G = d.vert ? 'h' : 'w', ss = d.sitios, u = ss[ss.length - 1];
+      const p = d.ini + (d.vert ? d.py - d.y0 : d.px - d.x0 + barra.scrollLeft - d.s0), c = p + d.g / 2;
+      let cerca = 0; ss.forEach((s, i) => { if (Math.abs(s[L] + s[G] / 2 - c) < Math.abs(ss[cerca][L] + ss[cerca][G] / 2 - c)) cerca = i; });
+      if (d.cerca !== cerca) { d.ops[d.cerca]?.classList.remove('cr-cerca'); d.ops[cerca].classList.add('cr-cerca'); d.cerca = cerca; }
+      meta = { ...ss[cerca], [L]: Math.max(ss[0][L] - 3, Math.min(u[L] + u[G] - ss[cerca][G] + 3, c - ss[cerca][G] / 2)) };
+    }
+    barra.addEventListener('pointerdown', (e) => {
+      const b = e.button ? null : e.target.closest(elegido); if (!b || !puesta) return;
+      d = { id: e.pointerId, x0: e.clientX, y0: e.clientY, px: e.clientX, py: e.clientY, s0: barra.scrollLeft, on: false };
+      addEventListener('pointermove', mueve, { passive: true }); addEventListener('pointerup', fin); addEventListener('pointercancel', fin);
+    });
+    const mueve = (e) => {
+      if (!d || e.pointerId !== d.id) return;
+      d.px = e.clientX; d.py = e.clientY;
+      if (!d.on) {
+        if (Math.hypot(d.px - d.x0, d.py - d.y0) < 6) return;
+        const ops = visibles(), ss = ops.map(sitio); if (ops.length < 2 || !barra.isConnected) return deja();
+        Object.assign(d, { ops, sitios: ss, vert: Math.abs(ss[1].x - ss[0].x) < 2, cerca: -1, on: true });
+        d.ini = d.vert ? meta.y : meta.x; d.g = d.vert ? meta.h : meta.w; d.modo = barra.style.scrollBehavior;
+        barra.style.scrollBehavior = 'auto'; barra.classList.add('cr-coge');
+        try { barra.setPointerCapture(d.id); } catch { /* ya se ha soltado */ }
+      }
+      sigue(); arranca();
+    };
+    const deja = () => { d = null; removeEventListener('pointermove', mueve); removeEventListener('pointerup', fin); removeEventListener('pointercancel', fin); };
+    const fin = (e) => {
+      if (!d || e.pointerId !== d.id) return;
+      const a = d; deja(); if (!a.on) return;
+      const b = a.ops[a.cerca]; b.classList.remove('cr-cerca'); barra.classList.remove('cr-coge'); barra.style.scrollBehavior = a.modo; sc = barra.scrollLeft;
+      if (e.type === 'pointerup' && b.isConnected && !b.matches(elegido)) b.click();
+      mide(false);
+    };
+    return todo;
   }
-  return { app, viaja };
+
+  function barras({ sel, on, op }) {
+    const memo = new Map();
+    const pon = () => document.querySelectorAll(sel).forEach((b) => {
+      if (b.classList.contains('cr-viaja')) return;
+      const k = b.dataset.barra || '', antes = memo.get(k);
+      memo.set(k, viaja(b, on, op, antes ? antes() : null));
+    });
+    pon(); new MutationObserver(pon).observe(document.body, { childList: true, subtree: true });
+  }
+  return { app, viaja, barras };
 })();
