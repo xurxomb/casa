@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>MiHOME</title>
-  <meta name="description" content="MiHOME: dispositivos y red de casa. MiFUTBOL: grabaciones y canales.">
+  <meta name="description" content="MiHOME: la casa, las grabaciones y el servidor.">
   <meta name="theme-color" content="#1b1a17">
   <meta name="color-scheme" content="dark">
   <meta name="robots" content="noindex">
@@ -29,7 +29,7 @@
       <p id="sub">Servidor de casa</p>
     </div>
     <div class="tools">
-      <span class="macpill"><img src="icon.svg" alt=""><span id="macName">Mac</span><i class="dot" id="macDot"></i></span>
+      <a class="rbtn big fut" href="../mifut/" aria-label="Abrir MiFU, el calendario de partidos"><img src="mifut.svg" alt=""></a>
       <button id="fondoBtn" class="rbtn big" aria-label="Cambiar el fondo"><i class="cine-chip" aria-hidden="true"></i></button>
       <button id="refresh" class="rbtn big" aria-label="Actualizar" title="Actualizar (⌘R)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
@@ -48,7 +48,7 @@
   <script src="fondo.js"></script>
   <script>FondoCine.app({ clave: 'casa.fondo', inicial: 'arrakis', boton: '#fondoBtn', viejo: '.room' });</script>
   <script src="cristal.js"></script>
-  <script>Cristal.app({ botones: '.rbtn, .pill, .macpill, .ib, .cap.luz', barras: '.gslide', lentes: '.gthumb', brillo: true });</script>
+  <script>Cristal.app({ botones: '.rbtn, .pill, .ib', barras: '.nav', lentes: '.cr-lente', brillo: true });</script>
   <script src="app.js" defer></script>
 </body>
 </html>
